@@ -28,7 +28,7 @@ def sync(user: CurrentUser, db: DB) -> dict:
     attempts = list(db.scalars(select(m.Attempt).where(m.Attempt.user_id == user.id).order_by(m.Attempt.created_at)))
     tried = {a.problem_id for a in attempts}
     problems = db.scalars(select(m.Problem).where(learning.visible_to(user), m.Problem.verification != VerificationStatus.REJECTED))
-    sessions = db.scalars(select(m.ChatSession).where(m.ChatSession.user_id == user.id))
+    sessions = list(db.scalars(select(m.ChatSession).where(m.ChatSession.user_id == user.id)))
     files: dict = {}  # message_id → 첨부 (한 번에 읽어 메시지마다 조회하지 않게)
     for f in db.scalars(select(m.ChatFile).where(m.ChatFile.user_id == user.id, m.ChatFile.message_id.is_not(None))
                         .order_by(m.ChatFile.created_at)):
@@ -36,8 +36,10 @@ def sync(user: CurrentUser, db: DB) -> dict:
             {"id": str(f.id), "name": f.filename, "mime": f.content_type, "size": f.size_bytes})
     concepts = courses.my_concepts(db, user)
     loaded = {c.id for c in concepts}
-    # 화면이 받은 코스의 문제만 (다른 코스는 개념이 없어 표시할 수 없다). 풀어 본 문제는 언제나
-    problems = [p for p in problems if p.id in tried or any(c in loaded for c in p.concept_ids)]
+    # 화면이 받은 코스의 문제만 (다른 코스는 개념이 없어 표시할 수 없다). 풀어 본 문제와 내 대화에 나온 문제는 언제나
+    # (일반 대화의 자유 주제 문제는 개념이 없어서, 대화에 나온 것으로 챙기지 않으면 새로고침 뒤 대화에서 사라진다)
+    in_chat = {pid for s in sessions for x in s.messages for pid in (x.problem_ids or [])}
+    problems = [p for p in problems if p.id in tried or p.id in in_chat or any(c in loaded for c in p.concept_ids)]
     return {
         "user": {
             "id": str(user.id), "name": user.name, "email": user.email, "dailyGoal": user.daily_goal,
@@ -56,7 +58,7 @@ def sync(user: CurrentUser, db: DB) -> dict:
             "id": str(s.id), "projectId": str(s.project_id) if s.project_id else None, "title": s.title,
             "createdAt": ms(s.created_at), "updatedAt": ms(s.updated_at),
             "messages": [{"id": str(x.id), "role": x.role, "text": x.text, "quote": x.quote, "problemIds": x.problem_ids, "explanation": x.explanation,
-                          "intent": x.intent, "suggestions": x.suggestions or [], "action": x.action, "files": files.get(x.id, []), "at": ms(x.created_at)} for x in s.messages],
+                          "intent": x.intent, "suggestions": x.suggestions or [], "action": x.action, "sources": x.sources or [], "files": files.get(x.id, []), "at": ms(x.created_at)} for x in s.messages],
         } for s in sessions],
         "attempts": [{
             "id": str(a.id), "problemId": a.problem_id, "projectId": str(a.project_id) if a.project_id else None,
@@ -78,7 +80,7 @@ def sync(user: CurrentUser, db: DB) -> dict:
         "problems": [{
             "id": p.id, "domain": p.domain, "conceptIds": p.concept_ids, "difficulty": p.difficulty,
             "problemType": p.problem_type, "stem": p.stem, "choices": p.choices, "source": p.source,
-            "unit": (p.answer_spec or {}).get("unit") or None,
+            "unit": (p.answer_spec or {}).get("unit") or None, "topic": p.topic,
             "answer": p.answer if p.id in tried else None, "solution": p.solution if p.id in tried else None,
         } for p in problems],
     }

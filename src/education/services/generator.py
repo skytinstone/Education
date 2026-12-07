@@ -197,9 +197,10 @@ def plan_request(db: Session, text: str, *, user: m.User | None = None, domain=N
     q = select(m.Concept).where(m.Concept.level == "concept")
     if domain and not subject:
         q = q.where(m.Concept.domain == domain)
-    if not subject and not scope_ids:  # 범위가 없으면 공식 코스와 내 코스에서만 개념 이름을 찾는다
-        mine = select(m.Course.id).where((m.Course.source == "template") | (m.Course.owner_user_id == (user.id if user else None)))
-        q = q.where(m.Concept.course_id.in_(mine))
+    if not subject and not scope_ids:
+        # 범위가 없으면(일반 대화) 공식 코스에서만 개념 이름을 찾는다. 내가 만든 코스는 문장에 그 코스 이름이 나올 때만
+        # (위 detect_subject) — 프로젝트를 만들며 생긴 코스의 개념이 일반 대화 문제에 붙지 않게
+        q = q.where(m.Concept.course_id.in_(select(m.Course.id).where(m.Course.source == "template")))
     all_concepts = list(db.scalars(q))
     base = [subject] if subject else scope_ids
     concepts = [c for c in all_concepts if _in_scope(c.id, base)] if base else all_concepts
@@ -497,23 +498,31 @@ def past_format(exemplars: list[m.Problem]) -> tuple[list[str], int | None]:
     return [k for k, _ in kinds.most_common()], (sizes.most_common(1)[0][0] if sizes else None)
 
 
-def generate_problems(db: Session, llm: LLM, *, concept_id: str, difficulty: int, count: int,
+def generate_problems(db: Session, llm: LLM, *, concept_id: str | None, difficulty: int, count: int,
                       user: m.User | None = None, question_type: str = "multiple_choice",
                       exemplars: list[m.Problem] | None = None, owner: m.User | None = None,
                       textbook: str | None = None, formats: list[str] | None = None,
                       choice_count: int | None = None, request: str | None = None,
-                      textbook_excerpt: str | None = None) -> GenerationReport:
+                      textbook_excerpt: str | None = None, brief: str | None = None,
+                      topic: str | None = None, domain: str | None = None, meta: dict | None = None) -> GenerationReport:
     """question_type: multiple_choice · short_answer · mixed(번갈아).
     exemplars: 본보기로 삼을 기출 문제. owner: 만든 문제를 그 사용자만 보게 할 때 (기출 기반 문제).
     textbook: 학생이 공부하는 교재 — 그 교재의 단원 구성·문제 유형·난이도 결을 따르게 한다 (문제를 베끼지는 않음).
     formats·choice_count: 코스 대신 쓸 문제 형식·보기 개수 (기출 기반 문제는 올린 기출을 따른다 — past_format).
     request: 학생이 실제로 한 요청 — RAG 로 본보기를 고를 때 검색어로 쓴다 (없으면 개념 이름·난이도).
-    textbook_excerpt: 학생이 올린 교재에서 찾은 관련 쪽 (services/textbooks.context_for) — 용어·기호·범위를 그 교재에 맞춘다."""
-    concept = db.get(m.Concept, concept_id)
-    if concept is None or concept.level != "concept":
+    textbook_excerpt: 학생이 올린 교재에서 찾은 관련 쪽 (services/textbooks.context_for) — 용어·기호·범위를 그 교재에 맞춘다.
+    brief: AI 가 해석한 학생 요청(대상 시험·수준·조건)과 웹에서 찾은 출제 경향 (services/open_request.py) — 코스 설명보다 우선한다.
+    concept_id 가 None 이면 공식 개념 트리에 없는 주제(자유 주제) — topic(보일 이름)·domain 이 있어야 하고, 개념 연결 없이 저장한다.
+    meta: generation_meta 에 더 남길 것 (해석한 요청·웹 출처 등)."""
+    concept = db.get(m.Concept, concept_id) if concept_id else None
+    if concept_id and (concept is None or concept.level != "concept"):
         raise ValueError(f"개념이 아님: {concept_id}")
+    if concept is None and not (topic and domain and brief):
+        raise ValueError("개념 없이 만들려면 주제·분야·요청 해석이 필요해요")
+    domain = concept.domain if concept else domain
+    name = concept.name if concept else topic
     s = get_settings()
-    query = request or f"{concept.name} · 난이도 {difficulty} ({DIFFICULTY_GUIDE[difficulty]})"
+    query = request or f"{name} · 난이도 {difficulty} ({DIFFICULTY_GUIDE[difficulty]})"
     references: list[m.Problem] = []
     if exemplars and len(exemplars) > 3:  # 올린 기출이 많으면 요청과 의미가 가장 가까운 것부터
         rag.index(db, exemplars)
@@ -521,12 +530,20 @@ def generate_problems(db: Session, llm: LLM, *, concept_id: str, difficulty: int
             ranked = rag.similar(db, vec[0], user=owner or user, k=3, verified_only=False, only=[e.id for e in exemplars])
             if ranked:
                 exemplars = [h.problem for h in ranked]
-    elif not exemplars:  # 기출이 없으면 같은 개념의 검증된 좋은 문제(성적표 C·D 제외)를 참고 문제로
+    elif not exemplars and concept:  # 기출이 없으면 같은 개념의 검증된 좋은 문제(성적표 C·D 제외)를 참고 문제로
         references = [h.problem for h in rag.search(db, user, query, concept_id=concept_id, k=3, good_only=True)]
-    recent = list(db.scalars(
-        select(m.Problem.stem).join(m.ProblemConcept).where(m.ProblemConcept.concept_id == concept_id)
-        .order_by(m.Problem.created_at.desc()).limit(5)))
-    prompt = (f"{_concept_brief(db, concept_id)}\n난이도: {difficulty} ({DIFFICULTY_GUIDE[difficulty]})\n"
+    if concept:
+        recent = list(db.scalars(
+            select(m.Problem.stem).join(m.ProblemConcept).where(m.ProblemConcept.concept_id == concept_id)
+            .order_by(m.Problem.created_at.desc()).limit(5)))
+    else:  # 자유 주제: 이 학생이 같은 주제로 받은 문제와 겹치지 않게
+        recent = list(db.scalars(
+            select(m.Problem.stem).where(m.Problem.generation_meta["topic"].astext == topic,
+                                         m.Problem.owner_user_id == (owner.id if owner else None))
+            .order_by(m.Problem.created_at.desc()).limit(5)))
+    head = _concept_brief(db, concept_id) if concept else f"주제: {topic} (공식 개념 트리에 없는 주제 — 아래 학생 요청을 기준으로 범위·수준을 정한다)"
+    prompt = (f"{head}\n난이도: {difficulty} ({DIFFICULTY_GUIDE[difficulty]})\n"
+              + (f"\n{brief}\n" if brief else "")
               + (f"\n학생이 공부하는 교재: {textbook} — 이 교재의 단원 구성·자주 나오는 문제 유형·난이도의 결을 따르되, "
                  "교재에 실린 문제를 그대로 옮기지 말고 새로 만든다" if textbook else "")
               + ("\n\n학생이 올린 교재의 관련 쪽 (용어·기호·공식 표기와 범위를 이 교재에 맞춘다. 교재의 예제·문제를 그대로 옮기지 말 것):\n"
@@ -536,16 +553,16 @@ def generate_problems(db: Session, llm: LLM, *, concept_id: str, difficulty: int
                  + "\n\n---\n\n".join(_exemplar_text(e) for e in exemplars[:3]) if exemplars else "")
               + ("\n\n잘 만들어진 기존 문제 (비슷한 요청으로 찾은 것 — 형식·수준·함정의 결만 참고하고 새로 만들 것):\n\n"
                  + "\n\n---\n\n".join(_exemplar_text(e) for e in references) if references else ""))
-    tool_check = math_check.enabled(concept.domain)
-    korean = concept.domain not in FOREIGN_LANGUAGE_DOMAINS  # 어학 코스가 아니면 문제·해설은 반드시 한국어
+    tool_check = math_check.enabled(domain)
+    korean = domain not in FOREIGN_LANGUAGE_DOMAINS  # 어학 코스가 아니면 문제·해설은 반드시 한국어
 
     def run_input(qtype: str) -> str:
-        return (f"{concept.name} · 난이도 {difficulty} · {qtype}" + (f" · 요청: {request}" if request else "")
+        return (f"{name} · 난이도 {difficulty} · {qtype}" + (f" · 요청: {request}" if request else "")
                 + (f" · 기출 본보기 {len(exemplars[:3])}개" if exemplars else "") + (f" · 참고 문제 {len(references)}개" if references else ""))
     # 실제 학생 풀이로 본 기존 문제 성적 — 난이도 보정 · 잘 먹힌 함정 · 죽은 보기 · 모호했던 문제
-    if feedback := item_stats.concept_feedback(db, concept_id):
+    if concept and (feedback := item_stats.concept_feedback(db, concept_id)):
         prompt += "\n\n" + feedback
-    course = db.get(m.Course, concept.course_id)
+    course = db.get(m.Course, concept.course_id) if concept else None
     choice_count = choice_count or (course.choice_count if course else 5)
     if formats:
         types = [t for t in formats if t in FORMATS] or ["multiple_choice"]
@@ -567,7 +584,8 @@ def generate_problems(db: Session, llm: LLM, *, concept_id: str, difficulty: int
     passed = [c for c, _ in candidates if c.problem is not None and c.reason is None]
     vectors = rag.embed(db, [c.problem.stem + "\n" + " / ".join(getattr(c.problem, "choices", None) or []) for c in passed], user=user) or []
     vec_of: dict[int, list[float]] = {}
-    for c, v, dup in zip(passed, vectors, rag.duplicates(db, vectors, concept_id=concept_id, user=owner or user) if vectors else []):
+    for c, v, dup in zip(passed, vectors, rag.duplicates(db, vectors, concept_id=concept_id, user=owner or user,
+                                                        mine_only=concept is None) if vectors else []):
         if dup is not None:
             c.reason = f"중복: 기존 문제와 거의 같아요 (유사도 {dup.similarity:.2f})"
             c.trace and c.trace.step("duplicate_check", ok=False, data={"similar_to": dup.problem.id, "similarity": round(dup.similarity, 3)})
@@ -584,7 +602,7 @@ def generate_problems(db: Session, llm: LLM, *, concept_id: str, difficulty: int
             ok = cand.reason is None
             answer, spec = _answer_fields(cand.problem)
             db.add(m.Problem(
-                id=pid, domain=concept.domain, difficulty=difficulty, problem_type=ProblemType(qtype),
+                id=pid, domain=domain, difficulty=difficulty, problem_type=ProblemType(qtype),
                 stem=cand.problem.stem, choices=cand.problem.choices if qtype == "multiple_choice" else None,
                 answer=answer, answer_spec=spec, owner_user_id=owner.id if owner else None,
                 solution=cand.problem.solution, traps=cand.problem.traps, source=ProblemSource.GENERATED,
@@ -597,10 +615,13 @@ def generate_problems(db: Session, llm: LLM, *, concept_id: str, difficulty: int
                     "verifier_issues": cand.verdict.issues if cand.verdict else [],
                     "verifier_work": cand.verdict.work if cand.verdict else None,
                     "reject_reason": cand.reason,
+                    **({"topic": topic} if topic else {}),
+                    **(meta or {}),
                 },
             ))
             db.flush()
-            db.add(m.ProblemConcept(problem_id=pid, concept_id=concept_id))
+            if concept:
+                db.add(m.ProblemConcept(problem_id=pid, concept_id=concept_id))
             (report.accepted if ok else report.rejected).append(pid)
             if ok and id(cand) in vec_of:
                 new_index.append((pid, vec_of[id(cand)]))

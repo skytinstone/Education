@@ -371,6 +371,11 @@ class Problem(Base):
     def concept_ids(self) -> list[str]:
         return [c.id for c in self.concepts]
 
+    @property
+    def topic(self) -> str | None:
+        """공식 개념 트리에 없는 주제로 만든 문제의 주제 이름 (일반 대화 — services/open_request.py)."""
+        return (self.generation_meta or {}).get("topic")
+
 
 class ProblemMethods(Base):
     """한 문제를 푸는 여러 가지 방법 (services/solutions.py) — 문제마다 한 번 만들고, 그 문제를 볼 수 있는 사람이 같이 본다."""
@@ -510,6 +515,8 @@ class Message(Base):
     suggestions: Mapped[list[str]] = mapped_column(ARRAY(String(80)), server_default="{}")
     # 답변이 화면에 시키는 일 — {"type": "exam", "source": "project"|"chat", "count": n} 이면 오른쪽 패널에 시험 화면을 연다
     action: Mapped[dict | None] = mapped_column(JSONB)
+    # 답을 만들며 참고한 웹 자료 [{"title", "url"}] — 일반 대화에서 웹 검색으로 출제 경향을 찾았을 때 (services/open_request.py)
+    sources: Mapped[list | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.clock_timestamp(), nullable=False)
 
     session: Mapped[ChatSession] = relationship(back_populates="messages")

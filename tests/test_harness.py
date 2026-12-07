@@ -27,7 +27,7 @@ def admins(monkeypatch):
 
 def test_prompt_registry_versions():
     names = prompts.names()
-    assert len(names) == 25 and "generator.generator_instructions" in names and "tutor_agent.instructions" in names
+    assert len(names) == 27 and "generator.generator_instructions" in names and "tutor_agent.instructions" in names
     # 코드가 쓰는 지시문과 파일 내용이 같다
     assert generator.GENERATOR_INSTRUCTIONS == prompts.text("generator.generator_instructions")
     assert "\r" not in prompts.text("intent.instructions")
@@ -100,5 +100,5 @@ def test_agent_runs_are_traced_and_admin_can_read(client, auth, db, monkeypatch,
     detail = client.get(f"/api/admin/runs/{runs[0]['id']}", headers=admin).json()
     assert detail["steps"][0]["name"] == "tool:get_study_status" and "tutor_agent.instructions" in detail["prompt_versions"]
     h = client.get("/api/admin/harness", headers=admin).json()
-    assert h["harness_version"] == prompts.harness_version() and len(h["prompts"]) == 25
+    assert h["harness_version"] == prompts.harness_version() and len(h["prompts"]) == 27
     assert h["versions"][0]["kind"] == "agent" and h["versions"][0]["statuses"] == {"answered": 1}

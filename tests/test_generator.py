@@ -29,6 +29,8 @@ class FakeLLM:
         self.calls = {GeneratedProblem: 0, Verdict: 0}
 
     def structured(self, *, model, effort, instructions, prompt, schema, max_output_tokens=16000):
+        if schema not in self.queues:  # 정해 두지 않은 호출(일반 대화의 요청 해석 등)은 실패로 — 예전 방식으로 간다
+            raise LLMError(f"준비하지 않은 호출: {schema.__name__}")
         with self.lock:
             self.calls[schema] += 1
             item = self.queues[schema].pop(0)

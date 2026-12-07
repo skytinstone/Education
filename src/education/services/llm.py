@@ -28,6 +28,8 @@ PRICES: dict[str, tuple[float, float]] = {
     "text-embedding-3-small": (0.02, 0.0),  # 임베딩 (RAG) — 입력 토큰만
     "text-embedding-3-large": (0.13, 0.0),
 }
+# 웹 검색 도구는 토큰과 별도로 검색 한 번마다 청구된다 (1,000번에 $10 — 위 모델 문서의 도구 요금, 2026-12 기준으로 다시 확인할 것)
+WEB_SEARCH_USD = 0.01
 
 
 @dataclass(frozen=True)
@@ -71,9 +73,32 @@ class LLMResult(Generic[T]):
     usage: Usage
 
 
+@dataclass(frozen=True)
+class Source:
+    title: str
+    url: str
+
+
+@dataclass
+class SearchResult:
+    """웹 검색을 거친 글 답 — 답이 인용한 출처와, 검색한 횟수(요금이 검색마다 붙는다)."""
+    text: str
+    sources: list[Source]
+    searches: int
+    usage: Usage
+
+    @property
+    def cost_usd(self) -> float | None:
+        base = self.usage.cost_usd
+        return None if base is None else base + self.searches * WEB_SEARCH_USD
+
+
 class LLM(Protocol):
     def structured(self, *, model: str, effort: str, instructions: str, prompt: str, schema: type[T],
                    max_output_tokens: int = 16000, files: list[Attachment] | None = None) -> LLMResult[T]: ...
+
+    # 웹 검색 (선택) — 없는 구현(테스트용 가짜 등)은 웹 검색 없이 진행한다
+    # def search(self, *, model: str, effort: str, instructions: str, prompt: str, max_output_tokens: int = 4000) -> SearchResult
 
 
 class OpenAILLM:
@@ -105,6 +130,51 @@ class OpenAILLM:
         if res.output_parsed is None:  # 거절이거나 max_output_tokens 에 걸려 잘림
             raise LLMError(f"구조화된 응답을 받지 못했어요 (status={res.status})")
         return LLMResult(data=res.output_parsed, usage=usage)
+
+    def search(self, *, model: str, effort: str, instructions: str, prompt: str,
+               max_output_tokens: int = 4000) -> SearchResult:
+        """OpenAI 내장 web_search 도구로 찾아보고 글로 답한다. 출처는 답이 인용한 것(url_citation)을 먼저,
+        없으면 검색이 읽은 페이지를 쓴다."""
+        if (left := BREAKER.allow(model)) is not None:
+            raise LLMError(f"AI 응답이 연속으로 실패해 잠시 쉬어요 ({int(left)}초 뒤 다시)")
+        started = time.monotonic()
+        try:
+            res = self.client.responses.create(
+                model=model, instructions=instructions, input=prompt,
+                tools=[{"type": "web_search", "user_location": {"type": "approximate", "country": "KR", "timezone": "Asia/Seoul"}}],
+                include=["web_search_call.action.sources"],
+                reasoning={"effort": effort}, max_output_tokens=max_output_tokens, store=False,
+            )
+        except openai.APIError as e:
+            BREAKER.record(model, ok=False)
+            raise LLMError(f"OpenAI 웹 검색 실패: {type(e).__name__}: {e}") from e
+        BREAKER.record(model, ok=True)
+        usage = Usage(model=model, latency_ms=int((time.monotonic() - started) * 1000))
+        if res.usage:
+            usage.input_tokens = res.usage.input_tokens
+            usage.output_tokens = res.usage.output_tokens
+            usage.cached_tokens = res.usage.input_tokens_details.cached_tokens or 0
+            usage.reasoning_tokens = res.usage.output_tokens_details.reasoning_tokens or 0
+        cited: list[Source] = []
+        read: list[Source] = []
+        searches = 0
+        for item in res.output or []:
+            if item.type == "web_search_call":
+                searches += 1
+                for src in getattr(getattr(item, "action", None), "sources", None) or []:
+                    if getattr(src, "url", None):
+                        read.append(Source(title="", url=src.url))
+            elif item.type == "message":
+                for part in item.content or []:
+                    for a in getattr(part, "annotations", None) or []:
+                        if getattr(a, "type", "") == "url_citation":
+                            cited.append(Source(title=a.title or "", url=a.url))
+        seen: set[str] = set()
+        sources = [x for x in (cited or read) if not (x.url in seen or seen.add(x.url))]
+        text = (res.output_text or "").strip()
+        if not text:
+            raise LLMError(f"웹 검색 답을 받지 못했어요 (status={res.status})")
+        return SearchResult(text=text, sources=sources, searches=searches, usage=usage)
 
 
 def get_llm() -> LLM | None:

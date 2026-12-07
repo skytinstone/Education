@@ -211,6 +211,7 @@ class ProblemOut(Out):
     stem: str
     choices: list[str] | None
     unit: str | None = None  # 수치형 답의 단위 (풀기 전에도 보임)
+    topic: str | None = None  # 개념 없이 만든 문제의 주제 이름 (일반 대화 — 개념 대신 이걸 보인다)
 
 
 class AttemptView(BaseModel):
@@ -425,6 +426,7 @@ class MessageOut(BaseModel):
     intent: str | None = None  # 어떤 요청으로 판단했는지 (services/intent.py) · stopped = 학생이 멈춤
     suggestions: list[str] = []  # 답 아래 '이어서 보낼 요청' 버튼
     action: dict | None = None  # 화면에 시키는 일 (예: 오른쪽 패널에 시험 화면)
+    sources: list[dict] = []  # 답을 만들며 참고한 웹 자료 [{title, url}] (일반 대화의 웹 검색)
     created_at: datetime
 
 
