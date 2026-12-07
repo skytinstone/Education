@@ -102,3 +102,13 @@ def test_agent_runs_are_traced_and_admin_can_read(client, auth, db, monkeypatch,
     h = client.get("/api/admin/harness", headers=admin).json()
     assert h["harness_version"] == prompts.harness_version() and len(h["prompts"]) == 27
     assert h["versions"][0]["kind"] == "agent" and h["versions"][0]["statuses"] == {"answered": 1}
+
+
+def test_configured_models_have_prices():
+    """설정한 모델마다 요금이 있어야 비용이 기록되고 AI 사용량·하루 한도에 잡힌다 (모델을 바꿀 때 llm.PRICES 도 함께)."""
+    from education.config import get_settings
+    from education.services.llm import PRICES
+    s = get_settings()
+    models = {s.openai_model_generate, s.openai_model_verify, s.openai_model_route, s.openai_model_chat,
+              s.openai_model_ocr, s.openai_model_search, s.embedding_model}
+    assert models <= PRICES.keys(), models - PRICES.keys()

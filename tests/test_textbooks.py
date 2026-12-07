@@ -9,6 +9,7 @@ import pytest
 from PIL import Image
 from sqlalchemy import select
 
+from education.config import get_settings
 from education.db import models as m
 from education.db.session import session_factory
 from education.services import materials, textbook_notes, textbooks
@@ -262,7 +263,7 @@ def test_ocr_falls_back_to_generate_model(client, auth, db, background_db, monke
     upload(client, auth, pid, scanned_pdf(2))
     got = client.get(f"/api/projects/{pid}/textbooks", headers=auth).json()[0]
     assert got["status"] == "ready" and got["ocr_pages"] == 2
-    assert {c[1] for c in llm.calls if c[0] == "OcrResult"} == {"gpt-6.1-sol"}
+    assert {c[1] for c in llm.calls if c[0] == "OcrResult"} == {get_settings().openai_model_generate}  # 판독 모델이 실패하면 생성 모델로
 
 
 def test_pdf_bookmarks_become_toc_and_control_chars_are_removed(client, auth, db, background_db):
