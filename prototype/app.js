@@ -376,11 +376,11 @@
     view.onchange = null;
     view.onkeydown = null;
     notionDoc = null;
-    $(".wrap").classList.toggle("wide", page === "project" || page === "plan");
+    $(".wrap").classList.toggle("wide", page === "project" || page === "plan" || (page === "library" && a === "course") || page === "notes");
     if (!page) { renderHome(params); replayReveal(); }
     else if (page === "chat") renderChat(a);
     else if (page === "project") renderProject(a, params);
-    else if (page === "notes") renderNotes();
+    else if (page === "notes") renderNotes(a);
     else if (page === "library") renderLibrary(a ?? "concepts", b);
     else if (page === "settings") renderSettings(params);
     else if (page === "answer-key") renderAnswerKey(a);
@@ -829,7 +829,7 @@
       const it = { icon, c, title: t.title, meta: t.why, done: t.done, prog: t.target > 1 ? `${t.progress}/${t.target}` : t.done ? "완료" : "" };
       if (t.kind === "lesson") it.href = `#/library/concept/${t.concept_id}`;
       else if (t.kind === "practice") it.fill = `${name(t.concept_id)} 문제 3개 내줘`;
-      else if (t.kind === "review") it.href = "#/notes";
+      else if (t.kind === "review") it.href = "#/notes/review";
       else it.href = `#/dive/${t.problem_id}?from=${p.id}`;
       return it;
     });
@@ -1504,7 +1504,7 @@
     } else if (t.kind === "practice") {
       act = `<button type="button" class="btn-ghost sm" data-plan-practice="${esc(t.concept_id)}">${t.progress ? "더 풀기" : "문제 받기"}</button>`;
     } else if (t.kind === "review") {
-      act = `<a class="btn-ghost sm" href="#/notes">복습하기</a>`;
+      act = `<a class="btn-ghost sm" href="#/notes/review">복습하기</a>`;
     } else if (t.kind === "deepdive") {
       act = `<a class="btn-ghost sm" href="#/dive/${t.problem_id}?from=${id}">${t.done ? "다시 보기" : "시작"}</a>`;
     }
@@ -1518,37 +1518,6 @@
         </div>
         <div class="pl-tact">${act}</div>
       </li>`;
-  }
-
-  function planReviewHTML(id, d) {
-    const st = planState[id];
-    const rv = d.review;
-    const name = (cid) => d.concepts.find((c) => c.id === cid)?.name ?? "";
-    const form = `
-      <div class="pl-fb">
-        <label for="pl-fb">${rv ? "계획에 대한 피드백" : "AI에게 먼저 알려 줄 것 (선택)"}</label>
-        <textarea id="pl-fb" rows="2" maxlength="1000" placeholder="예: 평일엔 하루 1시간밖에 못 해요 · 확률은 자신 있어요 · 다음 주에 수행평가가 있어요">${esc(st.draft ?? "")}</textarea>
-        <button type="button" class="btn-primary" data-plan-review ${st.busy ? "disabled" : ""}><i data-lucide="sparkles"></i>${rv ? "피드백 반영해서 다시 검토" : "AI에게 계획 검토 받기"}</button>
-      </div>`;
-    if (st.busy) return `<div class="pl-busy"><i data-lucide="loader-circle" class="spin"></i>분석표를 보고 계획을 짜고 있어요 (20~40초)</div>`;
-    if (!rv) {
-      return `<p class="pl-empty">개념별 정답률 · 다른 학습자 평균 · 남은 기간을 AI가 함께 보고, 기간별 계획과 오늘의 초점을 정해 드려요.</p>
-        ${st.reviewError ? `<p class="pl-err"><i data-lucide="circle-alert"></i>${esc(st.reviewError)}</p>` : ""}${form}`;
-    }
-    return `
-      <p class="pl-headline">${esc(rv.headline)}</p>
-      ${rv.feedback_reply ? `<p class="pl-reply"><i data-lucide="message-circle-reply"></i>${esc(rv.feedback_reply)}</p>` : ""}
-      <ul class="pl-diag">${rv.diagnosis.map((x) => `<li data-math>${esc(x)}</li>`).join("")}</ul>
-      <ol class="pl-phases">${rv.phases.map((ph, i) => `
-        <li><span class="pl-pn">${i + 1}</span>
-          <div><div class="pl-ph"><b>${esc(ph.title)}</b><em>${esc(ph.period)}</em></div>
-          <p>${esc(ph.focus)}</p>
-          ${ph.concept_ids.length ? `<div class="pl-chips">${ph.concept_ids.map((c) => `<a href="#/library/concept/${c}">${esc(name(c))}</a>`).join("")}</div>` : ""}</div>
-        </li>`).join("")}</ol>
-      ${rv.advice.length ? `<ul class="pl-advice">${rv.advice.map((x) => `<li><i data-lucide="lightbulb"></i>${esc(x)}</li>`).join("")}</ul>` : ""}
-      <p class="pl-when">${d.reviewed_at ? `${relTime(Date.parse(d.reviewed_at))} 검토` : ""}</p>
-      ${st.reviewError ? `<p class="pl-err"><i data-lucide="circle-alert"></i>${esc(st.reviewError)}</p>` : ""}
-      ${form}`;
   }
 
   function planConceptHTML(c) {
@@ -1571,6 +1540,60 @@
       </li>`;
   }
 
+  // ---------- 날짜별 일정: 시험일까지 남은 개념을 나눠 담는다 (화면에서 계산 · 서버는 오늘 할 일과 AI 검토만 준다) ----------
+  // 오늘 = 오늘 할 일의 개념, 그다음 AI 검토의 기간별 계획 순서, 나머지는 우선순위 순. 마지막 사흘은 총정리, 시험일 당일은 시험.
+  // '이날 못 해요' 로 고른 날은 비우고 다른 날에 다시 나눈다 (이 기기에 저장)
+  const PLAN_WEEK = ["일", "월", "화", "수", "목", "금", "토"];
+  const planOffKey = (id) => `eureka.planOff.${id}`;
+  const planOff = (id) => { try { return new Set(JSON.parse(localStorage.getItem(planOffKey(id)) || "[]")); } catch { return new Set(); } };
+  const savePlanOff = (id, set) => { try { localStorage.setItem(planOffKey(id), JSON.stringify([...set].sort())); } catch { /* 저장 못 해도 화면은 그대로 */ } };
+  const isoDay = (base, k) => { const d = new Date(`${base}T00:00:00`); d.setDate(d.getDate() + k); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const dayLabel = (iso, week = true) => { const d = new Date(`${iso}T00:00:00`); return `${d.getMonth() + 1}/${d.getDate()}${week ? ` (${PLAN_WEEK[d.getDay()]})` : ""}`; };
+
+  function planSchedule(d, off) {
+    const n = d.days_left;
+    if (n == null || n < 0) return null;
+    const wrapN = n >= 7 ? 3 : n >= 3 ? 1 : 0;
+    const WRAP = wrapN === 3 ? ["총정리 1 · 약점 개념", "총정리 2 · 오답 다시", "총정리 3 · 실전 모의"] : ["총정리 · 약점과 오답"];
+    const days = [];
+    for (let k = 0; k <= n; k++) {
+      const date = isoDay(d.today, k);
+      if (k === n) days.push({ date, k, kind: "exam", items: [] });
+      else if (k >= n - wrapN) days.push({ date, k, kind: "wrap", items: [], label: WRAP[k - (n - wrapN)] });
+      else if (off.has(date)) days.push({ date, k, kind: "off", items: [] });
+      else days.push({ date, k, kind: "study", items: [] });
+    }
+    const byId = Object.fromEntries(d.concepts.map((c) => [c.id, c]));
+    const order = [];
+    const add = (cid) => { const c = byId[cid]; if (c && c.status !== "good" && !order.includes(c)) order.push(c); };
+    const todayIds = [...new Set(d.tasks.map((t) => t.concept_id).filter(Boolean))];
+    (d.review?.phases ?? []).forEach((ph) => ph.concept_ids.forEach(add));
+    d.concepts.forEach((c) => add(c.id));
+    const study = days.filter((x) => x.kind === "study");
+    if (study[0]?.k === 0) { // 오늘은 서버가 정한 오늘 할 일 그대로
+      todayIds.forEach((cid) => { if (byId[cid]) study[0].items.push(byId[cid]); });
+      const rest = order.filter((c) => !todayIds.includes(c.id));
+      order.length = 0; order.push(...rest);
+    }
+    const slots = study.filter((x) => !(x.k === 0 && x.items.length));
+    slots.forEach((x, j) => { x.items.push(...order.slice(Math.round((j * order.length) / slots.length), Math.round(((j + 1) * order.length) / slots.length))); });
+    days.forEach((x) => { if (x.kind === "study" && !x.items.length) x.kind = "free"; });
+    return days;
+  }
+  // 두 일정 사이에 바뀐 날만
+  function planDiff(a, b) {
+    if (!a || !b) return [];
+    return b.map((x, i) => {
+      const y = a[i], before = y.items.map((c) => c.id).join(), after = x.items.map((c) => c.id).join();
+      if (before === after && y.kind === x.kind) return null;
+      return { date: x.date, kind: x.kind, label: x.label, items: x.items, before: y.items, after: x.items, added: x.items.filter((c) => !y.items.some((z) => z.id === c.id)) };
+    }).filter(Boolean);
+  }
+  const dayText = (x) => x.kind === "exam" ? "시험" : x.kind === "wrap" ? x.label : x.kind === "off" ? "쉬는 날" : x.kind === "free" ? "복습 · 오답" : x.items.map((c) => c.name).join(" · ");
+
+  const PLAN_TABS = [["today", "sun", "오늘"], ["schedule", "calendar-days", "일정"], ["coach", "sparkles", "AI 코치"]];
+  const PLAN_CHIPS = ["평일엔 하루 1시간밖에 못 해요", "주말에 몰아서 할게요", "오늘은 가볍게 하고 싶어요", "약점 개념만 다시 짜 주세요"];
+
   function drawPlan(id) {
     const box = $("#pl");
     if (!box) return;
@@ -1580,10 +1603,16 @@
       box.innerHTML = `<div class="ai-slot"><i data-lucide="circle-alert"></i><div>${esc(st.error || "플래너를 불러오지 못했어요")}</div></div>`;
       return icons();
     }
+    const params = route().params;
+    const tab = PLAN_TABS.some(([k]) => k === params.get("tab")) ? params.get("tab") : "today";
     const d = st.data, s = d.summary, n = d.days_left;
     const left = s.untouched + s.weak;
-    const concepts = st.all ? d.concepts : d.concepts.slice(0, 8);
-    const done = d.tasks.filter((t) => t.done).length;
+    const applied = planOff(id);
+    st.offDraft ??= new Set(applied);
+    const sched = planSchedule(d, applied), draft = planSchedule(d, st.offDraft);
+    const diff = planDiff(sched, draft);
+    const tabs = PLAN_TABS.map(([k, ic, t]) => `<a href="#/plan/${id}${k === "today" ? "" : `?tab=${k}`}" class="${tab === k ? "on" : ""}" ${tab === k ? 'aria-current="page"' : ""}><i data-lucide="${ic}"></i>${t}${k === "schedule" && n != null && n >= 0 ? ` <small>${n}일</small>` : ""}</a>`).join("");
+    const pace = s.per_day == null ? null : s.per_day > 2.5 ? ["빠듯해요", "bad"] : s.per_day > 1.5 ? ["조금 빠듯해요", "warn"] : ["여유 있어요", "ok"];
     box.innerHTML = `
       <div class="pl-bar">
         <a class="ak-back" href="#/project/${id}"><i data-lucide="folder"></i>프로젝트 열기</a>
@@ -1599,33 +1628,21 @@
         </div>
         ${n == null ? '<button type="button" class="btn-ghost" data-plan-edit><i data-lucide="calendar"></i>시험일 정하기</button>' : ""}
       </header>
-      <div class="pl-kpis">
-        <div><span>시험까지</span><b class="${n != null && n >= 0 && n <= 14 ? "warn" : ""}">${n == null ? "–" : ddayLabel(n)}</b><small>${d.project.exam_date ?? "시험일 미정"}</small></div>
-        <div><span>범위 커버</span><b>${s.touched}<small>/${s.concepts}</small></b><div class="pl-mini"><i style="width:${s.concepts ? Math.round((s.touched / s.concepts) * 100) : 0}%"></i></div></div>
-        <div><span>약점 개념</span><b class="${s.weak ? "bad" : ""}">${s.weak}</b><small>강점 ${s.good} · 남은 오답 ${s.open_notes}</small></div>
-        <div><span>하루 페이스</span><b>${s.per_day == null ? "–" : `${s.per_day}<small>개념</small>`}</b><small>${s.per_day == null ? (n == null ? "시험일이 필요해요" : "여유 있어요") : "마지막 사흘은 총정리"}</small></div>
-      </div>
-      <div class="pl-grid">
-        <div class="pl-col">
-          <section class="panel pl-today">
-            <div class="pl-sh"><h2><i data-lucide="list-checks"></i>오늘 할 일</h2><span>${done}/${d.tasks.length} 완료</span></div>
-            ${d.tasks.length ? `<ul class="pl-tasks">${d.tasks.map((t) => planTaskHTML(id, t)).join("")}</ul>`
-              : '<p class="pl-empty">오늘 할 일을 다 마쳤거나 범위가 비어 있어요.</p>'}
-            <p class="pl-note">문제 풀이 · 복습 · Deep Dive는 푼 기록으로 저절로 체크돼요.</p>
-          </section>
-          <section class="panel pl-review" id="pl-review">
-            <div class="pl-sh"><h2><i data-lucide="sparkles"></i>AI 계획 검토</h2></div>
-            ${planReviewHTML(id, d)}
-          </section>
+      <div class="pl-tabbar">
+        <nav class="pl-tabs" aria-label="플래너 보기">${tabs}</nav>
+        <div class="pl-stats">
+          <span>범위 <b>${s.touched}/${s.concepts}</b></span>
+          ${s.per_day != null ? `<span>하루 <b>${s.per_day}개</b></span>` : ""}
+          <span class="${s.weak ? "bad" : ""}">약점 <b>${s.weak}</b></span>
+          <span>남은 오답 <b>${s.open_notes}</b></span>
+          ${pace ? `<span class="pl-pace ${pace[1]}">페이스 ${pace[0]}</span>` : ""}
         </div>
-        <section class="panel pl-concepts">
-          <div class="pl-sh"><h2><i data-lucide="chart-no-axes-column"></i>개념별 분석</h2><span>우선순위 순</span></div>
-          <p class="pl-legend"><span class="me"></span>내 정답률 <span class="peer"></span>같은 개념을 푼 다른 학습자 평균</p>
-          <ul class="pl-clist">${concepts.map(planConceptHTML).join("")}</ul>
-          ${d.concepts.length > 8 ? `<button type="button" class="btn-ghost sm pl-more" data-plan-all>${st.all ? "접기" : `전체 ${d.concepts.length}개 보기`}</button>` : ""}
-        </section>
-      </div>`;
+      </div>
+      <div class="pl-pane">${tab === "schedule" ? planScheduleHTML(id, d, sched, draft, diff) : tab === "coach" ? planCoachHTML(id, d, draft, diff) : planTodayHTML(id, d, sched)}</div>`;
     icons();
+    if (tab === "coach" && st.autoSend) { st.autoSend = false; sendPlanReview(id); }
+    if (tab === "coach") { const ch = $(".pl-chat-log", box); if (ch) ch.scrollTop = ch.scrollHeight; }
+
     box.onclick = async (e) => {
       const chk = e.target.closest("[data-plan-check]");
       if (chk) {
@@ -1640,24 +1657,220 @@
         ask({ projectId: id, text: `${c?.name ?? "이 개념"} ${harder ? "조금 어려운" : "기본"} 문제 3개 내줘` });
         return;
       }
+      const day = e.target.closest("[data-plan-day]");
+      if (day) {
+        st.day = day.dataset.planDay;
+        if (tab === "schedule") return drawPlan(id);
+        st.page = null; // 날짜 띠에서 왔으면 그날이 있는 2주를 연다
+        return go(`/plan/${id}?tab=schedule`);
+      }
+      const off = e.target.closest("[data-plan-off]");
+      if (off) {
+        const k = off.dataset.planOff;
+        st.offDraft.has(k) ? st.offDraft.delete(k) : st.offDraft.add(k);
+        return drawPlan(id);
+      }
+      if (e.target.closest("[data-plan-apply]")) {
+        savePlanOff(id, st.offDraft);
+        toast("바뀐 일정을 적용했어요");
+        return drawPlan(id);
+      }
+      if (e.target.closest("[data-plan-revert]")) { st.offDraft = new Set(applied); return drawPlan(id); }
+      const pg = e.target.closest("[data-plan-page]");
+      if (pg) { st.page = Math.max(0, (st.page ?? 0) + Number(pg.dataset.planPage)); return drawPlan(id); }
+      const chip = e.target.closest("[data-plan-chip]");
+      if (chip) {
+        const ta = $("#pl-fb");
+        if (ta) { ta.value = ta.value.trim() ? `${ta.value.trim()} · ${chip.dataset.planChip}` : chip.dataset.planChip; st.draft = ta.value; ta.focus(); }
+        return;
+      }
+      if (e.target.closest("[data-plan-ask]")) { // 오늘 탭의 코치 입력 → AI 코치 탭으로 넘어가 보낸다
+        st.draft = $("#pl-brief")?.value.trim() ?? "";
+        st.autoSend = true;
+        return go(`/plan/${id}?tab=coach`);
+      }
       if (e.target.closest("[data-plan-all]")) { st.all = !st.all; return drawPlan(id); }
       if (e.target.closest("[data-plan-edit]")) return projectModal(p);
-      if (e.target.closest("[data-plan-review]")) {
-        st.draft = $("#pl-fb")?.value ?? "";
-        st.busy = true; st.reviewError = null;
-        drawPlan(id);
-        try {
-          st.data = await Store.reviewPlan(id, st.draft);
-          st.draft = "";
-        } catch (err) {
-          st.reviewError = err?.message || "계획을 검토하지 못했어요";
-        }
-        st.busy = false;
-        if (route().parts[1] === id) drawPlan(id);
-      }
+      if (e.target.closest("[data-plan-review]")) { st.draft = $("#pl-fb")?.value ?? ""; return sendPlanReview(id); }
     };
     box.oninput = (e) => { if (e.target.id === "pl-fb") st.draft = e.target.value; };
-    box.onchange = (e) => { if (e.target.matches("[data-plan-switch]")) go(`/plan/${e.target.value}`); };
+    box.onkeydown = (e) => {
+      if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+      if (e.target.id === "pl-brief") { e.preventDefault(); $("[data-plan-ask]", box)?.click(); }
+      if (e.target.id === "pl-fb") { e.preventDefault(); $("[data-plan-review]", box)?.click(); }
+    };
+    box.onchange = (e) => { if (e.target.matches("[data-plan-switch]")) go(`/plan/${e.target.value}${tab === "today" ? "" : `?tab=${tab}`}`); };
+  }
+
+  // 공부 못 하는 날을 코치에게도 알린다 (적용한 것 기준)
+  async function sendPlanReview(id) {
+    const st = planState[id];
+    if (st.busy) return;
+    const off = [...planOff(id)].filter((k) => k >= st.data.today).sort();
+    const note = off.length ? `[공부 못 하는 날: ${off.map((k) => dayLabel(k)).join(", ")}]` : "";
+    const text = [st.draft?.trim(), note].filter(Boolean).join(" ");
+    st.busy = true; st.reviewError = null; st.sent = st.draft?.trim() || (st.data.review ? "" : "계획을 검토해 주세요");
+    drawPlan(id);
+    try {
+      st.data = await Store.reviewPlan(id, text);
+      st.draft = "";
+    } catch (err) {
+      st.reviewError = err?.message || "계획을 검토하지 못했어요";
+    }
+    st.busy = false; st.sent = null;
+    if (route().parts[0] === "plan" && route().parts[1] === id) drawPlan(id);
+  }
+
+  // 할 일 하나의 '시작' 링크 (오늘 탭 큰 버튼)
+  function planStartHTML(id, t) {
+    if (!t) return "";
+    const label = { lesson: "레슨부터 시작", practice: "문제 풀기 시작", review: "오답 복습 시작", deepdive: "Deep Dive 시작" }[t.kind];
+    if (t.kind === "practice") return `<button type="button" class="btn-primary pl-start" data-plan-practice="${esc(t.concept_id)}"><i data-lucide="play"></i>${label}</button>`;
+    const href = t.kind === "lesson" ? `#/library/concept/${t.concept_id}` : t.kind === "review" ? "#/notes/review" : `#/dive/${t.problem_id}?from=${id}`;
+    return `<a class="btn-primary pl-start" href="${href}"><i data-lucide="play"></i>${label}</a>`;
+  }
+
+  const planStripHTML = (sched) => !sched ? "" : `
+    <div class="pl-strip" role="list" aria-label="남은 날짜">${sched.slice(0, 21).map((x) => `
+      <button type="button" role="listitem" class="pl-sday ${x.k === 0 ? "is-today" : ""} ${x.kind}" data-plan-day="${x.date}" title="${esc(dayText(x))}">
+        <b>${x.k === 0 ? "오늘" : dayLabel(x.date, false)}</b><span>${esc(dayText(x)) || "–"}</span></button>`).join("")}</div>`;
+
+  function planTodayHTML(id, d, sched) {
+    const st = planState[id], rv = d.review;
+    const done = d.tasks.filter((t) => t.done).length;
+    const next = d.tasks.find((t) => !t.done);
+    const focus = d.concepts.find((c) => c.id === next?.concept_id);
+    const mapList = [...d.concepts].sort((a, b) => (a.unit_name > b.unit_name ? 1 : a.unit_name < b.unit_name ? -1 : 0));
+    return `
+      ${planStripHTML(sched)}
+      <div class="pl-grid2">
+        <section class="panel pl-today">
+          <div class="pl-hero">
+            ${ringHTML(d.tasks.length ? done / d.tasks.length : 0, `${done}/${d.tasks.length}`, "오늘", 112)}
+            <div class="pl-hero-b">
+              <h2>${!d.tasks.length ? "오늘 할 일을 다 마쳤어요" : !next ? "오늘 할 일을 다 끝냈어요!" : focus ? `오늘은 ‘${esc(focus.name)}’을 잡는 날` : esc(next.title)}</h2>
+              <p>${next ? esc(next.why) : "내일 계획은 자정에 새로 정해져요. 남은 시간엔 오답을 다시 풀어 보세요."}</p>
+              ${next ? planStartHTML(id, next) : '<a class="btn-ghost" href="#/notes">오답노트 열기</a>'}
+            </div>
+          </div>
+          ${d.tasks.length ? `<ul class="pl-tasks">${d.tasks.map((t) => planTaskHTML(id, t)).join("")}</ul>` : ""}
+          <p class="pl-note">문제 풀이 · 복습 · Deep Dive는 푼 기록으로 저절로 체크돼요.</p>
+        </section>
+        <aside class="pl-side">
+          <section class="panel pl-brief">
+            <div class="pl-coach-h"><span class="pl-cav"><i data-lucide="sparkles"></i></span><div><b>AI 코치 브리핑</b><small>${d.reviewed_at ? `${relTime(Date.parse(d.reviewed_at))} 검토` : "아직 검토 전이에요"}</small></div>
+              <a href="#/plan/${id}?tab=coach" class="pl-more-link">대화 열기 ›</a></div>
+            ${rv ? `<p class="pl-headline sm">${esc(rv.headline)}</p><ul class="pl-diag">${rv.diagnosis.slice(0, 3).map((x) => `<li data-math>${esc(x)}</li>`).join("")}</ul>`
+              : `<p class="pl-empty">개념별 정답률 · 다른 학습자 평균 · 남은 기간을 보고 기간별 계획과 오늘의 초점을 정해 드려요.</p>`}
+            <div class="pl-ask"><input id="pl-brief" maxlength="1000" placeholder="${rv ? "코치에게 말하기 (예: 수요일엔 못 해요)" : "먼저 알려 줄 것이 있으면 적어 주세요 (선택)"}" value="${esc(st.draft ?? "")}" aria-label="AI 코치에게 말하기" />
+              <button type="button" class="btn-primary" data-plan-ask ${st.busy ? "disabled" : ""}>${rv ? "보내기" : "검토 받기"}</button></div>
+          </section>
+          <section class="panel pl-map">
+            <div class="pl-sh"><h2><i data-lucide="grid-3x3"></i>개념 지도</h2><span>${d.concepts.length}개</span></div>
+            <div class="pl-cells">${mapList.map((c) => `<a class="pl-cell ${PLAN_STATUS[c.status][1]}" href="#/library/concept/${c.id}" title="${esc(c.name)} · ${PLAN_STATUS[c.status][0]}${c.accuracy != null ? ` · ${Math.round(c.accuracy * 100)}%` : ""}" aria-label="${esc(c.name)} ${PLAN_STATUS[c.status][0]}"></a>`).join("")}</div>
+            <p class="pl-legend2">${[["weak", "약점"], ["mid", "보통"], ["good", "강점"], ["new", "아직 안 봄"]].map(([k, t]) => `<span><i class="${k}"></i>${t}</span>`).join("")}</p>
+          </section>
+        </aside>
+      </div>`;
+  }
+
+  function planScheduleHTML(id, d, sched, draft, diff) {
+    const st = planState[id];
+    if (!sched) return `<section class="panel pl-empty-box"><i data-lucide="calendar"></i><b>${d.days_left == null ? "시험일을 정하면 날짜별 일정을 짜 드려요" : "시험이 끝났어요"}</b>
+      ${d.days_left == null ? '<button type="button" class="btn-primary" data-plan-edit><i data-lucide="calendar"></i>시험일 정하기</button>' : ""}</section>`;
+    const PER = 14, pages = Math.ceil(draft.length / PER);
+    if (!st.day || !draft.some((x) => x.date === st.day)) st.day = draft[0].date;
+    st.page = st.page == null ? Math.floor(draft.findIndex((x) => x.date === st.day) / PER) : Math.min(st.page, pages - 1);
+    const lead = new Date(`${draft[st.page * PER].date}T00:00:00`).getDay(); // 첫 칸 요일에 맞춰 빈칸
+    const changed = new Set(diff.map((x) => x.date));
+    const cells = draft.slice(st.page * PER, st.page * PER + PER).map((x) => `
+      <button type="button" class="pl-day ${x.kind} ${x.k === 0 ? "is-today" : ""} ${x.date === st.day ? "sel" : ""}" data-plan-day="${x.date}" aria-pressed="${x.date === st.day}">
+        <span class="pl-dh"><b>${x.k === 0 ? "오늘" : dayLabel(x.date, false)}</b>${changed.has(x.date) ? '<em class="chg">바뀜</em>' : ""}</span>
+        ${x.kind === "study" ? x.items.slice(0, 3).map((c) => `<span class="pl-it ${PLAN_STATUS[c.status][1]}">${esc(c.name)}</span>`).join("") + (x.items.length > 3 ? `<small>+${x.items.length - 3}개</small>` : "")
+          : `<span class="pl-it note">${esc(dayText(x))}</span>`}
+      </button>`).join("");
+    const sel = draft.find((x) => x.date === st.day);
+    const offOk = sel.kind === "study" || sel.kind === "free" || sel.kind === "off";
+    return `
+      <div class="pl-grid2">
+        <section class="panel pl-cal">
+          <div class="pl-sh"><h2><i data-lucide="calendar-days"></i>남은 ${d.days_left}일</h2>
+            <span class="pl-pager">${pages > 1 ? `<button type="button" class="icon-btn" data-plan-page="-1" ${st.page ? "" : "disabled"} aria-label="이전 2주"><i data-lucide="chevron-left"></i></button>
+              <b>${dayLabel(draft[st.page * PER].date, false)} – ${dayLabel(draft[Math.min(draft.length, (st.page + 1) * PER) - 1].date, false)}</b>
+              <button type="button" class="icon-btn" data-plan-page="1" ${st.page < pages - 1 ? "" : "disabled"} aria-label="다음 2주"><i data-lucide="chevron-right"></i></button>` : ""}</span></div>
+          <div class="pl-week">${PLAN_WEEK.map((w) => `<span>${w}</span>`).join("")}</div>
+          <div class="pl-days">${'<span class="pl-pad"></span>'.repeat(lead)}${cells}</div>
+          <p class="pl-legend2"><span><i class="is-today"></i>오늘</span><span><i class="sel"></i>고른 날</span><span><em class="chg">바뀜</em>아직 적용 안 한 변경</span><span><i class="wrap"></i>총정리</span></p>
+        </section>
+        <aside class="pl-side">
+          <section class="panel pl-dd">
+            <div class="pl-sh"><h2>${sel.k === 0 ? "오늘 · " : ""}${dayLabel(sel.date)}</h2><span>${sel.kind === "study" ? `예상 ${sel.items.length * 25}분` : ""}</span></div>
+            ${sel.kind === "study" ? `<ul class="pl-dlist">${sel.items.map((c) => `<li><span class="pl-dot ${PLAN_STATUS[c.status][1]}"></span><div><a href="#/library/concept/${c.id}">${esc(c.name)}</a><small>${PLAN_STATUS[c.status][0]}${c.accuracy != null ? ` · 정답률 ${Math.round(c.accuracy * 100)}%` : ""} · 레슨 15분 · 문제 3개</small></div>
+                <button type="button" class="btn-ghost sm" data-plan-practice="${esc(c.id)}">문제</button></li>`).join("")}</ul>`
+              : `<p class="pl-empty">${sel.kind === "exam" ? "시험날이에요. 컨디션 관리하고, 자주 틀린 공식만 가볍게 훑어보세요." : sel.kind === "wrap" ? `${esc(sel.label)} — 약점 개념과 남은 오답을 다시 풀어요.` : sel.kind === "off" ? "쉬는 날이에요. 이날 계획은 다른 날에 나눠 담았어요." : "남은 개념을 다 나눠 담아서, 이날은 오답 복습과 약점 정리를 해요."}</p>`}
+            ${offOk ? `<button type="button" class="btn-ghost pl-offbtn" data-plan-off="${sel.date}"><i data-lucide="${st.offDraft.has(sel.date) ? "calendar-check" : "calendar-x"}"></i>${st.offDraft.has(sel.date) ? "이날도 할 수 있어요" : "이날 못 해요"}</button>` : ""}
+          </section>
+          ${diff.length ? planDiffHTML(diff) : ""}
+          <section class="panel pl-sugg">
+            <div class="pl-sh"><h2><i data-lucide="sparkles"></i>AI 코치의 기간별 계획</h2></div>
+            ${d.review ? `<ol class="pl-phases">${d.review.phases.map((ph, i) => `<li><span class="pl-pn">${i + 1}</span><div><div class="pl-ph"><b>${esc(ph.title)}</b><em>${esc(ph.period)}</em></div><p>${esc(ph.focus)}</p></div></li>`).join("")}</ol>`
+              : '<p class="pl-empty">AI 코치에게 검토를 받으면 기간별 계획 순서로 날짜를 다시 나눠요.</p>'}
+            <a class="btn-ghost" href="#/plan/${id}?tab=coach"><i data-lucide="message-circle"></i>코치와 일정 다시 짜기</a>
+          </section>
+        </aside>
+      </div>`;
+  }
+
+  const planDiffHTML = (diff) => `
+    <section class="panel pl-diff">
+      <div class="pl-sh"><h2><i data-lucide="git-compare"></i>바뀐 일정 미리보기</h2><span class="pl-badge">${diff.length}일 바뀜</span></div>
+      <ul>${diff.slice(0, 8).map((x) => `<li class="${x.kind === "off" ? "off" : x.added.length ? "add" : ""}"><b>${dayLabel(x.date)}</b>
+        <span>${x.kind === "off" ? `<s>${esc(x.before.map((c) => c.name).join(" · ") || "복습")}</s> 쉬는 날` : esc(dayText(x)) || "복습 · 오답"}</span>
+        <em>${x.kind === "off" ? "비움" : x.added.length ? `+${x.added.length}` : "조정"}</em></li>`).join("")}${diff.length > 8 ? `<li class="more">그 밖에 ${diff.length - 8}일</li>` : ""}</ul>
+      <div class="pl-diff-acts"><button type="button" class="btn-primary" data-plan-apply>이대로 적용</button><button type="button" class="btn-ghost" data-plan-revert>되돌리기</button></div>
+      <p class="pl-note">적용하면 일정과 날짜 띠에 바로 반영되고, 다음 AI 검토 때 코치에게도 알려요.</p>
+    </section>`;
+
+  function planCoachHTML(id, d, draft, diff) {
+    const st = planState[id], rv = d.review;
+    const msgs = [];
+    if (rv) {
+      if (d.feedback) msgs.push(`<div class="pl-msg me">${esc(d.feedback)}</div>`);
+      msgs.push(`<div class="pl-msg ai"><b>${esc(rv.headline)}</b>${rv.feedback_reply ? `<p>${esc(rv.feedback_reply)}</p>` : ""}
+        <ul>${rv.diagnosis.map((x) => `<li data-math>${esc(x)}</li>`).join("")}</ul></div>`);
+      if (rv.advice.length) msgs.push(`<div class="pl-msg ai tip">${rv.advice.map((x) => `<p><i data-lucide="lightbulb"></i>${esc(x)}</p>`).join("")}</div>`);
+    } else if (!st.busy) {
+      msgs.push(`<div class="pl-msg ai">안녕하세요! 개념별 정답률 · 다른 학습자 평균 · 남은 기간을 함께 보고 기간별 계획과 오늘의 초점을 정해 드려요. 평일 공부 시간이나 자신 있는 단원처럼 먼저 알려 줄 것이 있으면 적어 주세요.</div>`);
+    }
+    if (st.busy) {
+      if (st.sent) msgs.push(`<div class="pl-msg me">${esc(st.sent)}</div>`);
+      msgs.push(`<div class="pl-msg ai busy"><i data-lucide="loader-circle" class="spin"></i>분석표를 보고 계획을 짜고 있어요 (20~40초)</div>`);
+    }
+    if (st.reviewError) msgs.push(`<div class="pl-msg err"><i data-lucide="circle-alert"></i>${esc(st.reviewError)}</div>`);
+    const top = d.concepts.slice(0, 5);
+    return `
+      <div class="pl-grid2 coach">
+        <section class="panel pl-chat">
+          <div class="pl-coach-h"><span class="pl-cav"><i data-lucide="sparkles"></i></span><div><b>AI 학습 코치</b><small>개념별 정답률 · 다른 학습자 평균 · 남은 기간을 함께 보고 있어요</small></div>
+            ${d.reviewed_at ? `<span class="pl-when">${relTime(Date.parse(d.reviewed_at))} 검토</span>` : ""}</div>
+          <div class="pl-chat-log">${msgs.join("")}</div>
+          <div class="pl-chips2">${PLAN_CHIPS.map((c) => `<button type="button" data-plan-chip="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+          <div class="pl-compose"><textarea id="pl-fb" rows="2" maxlength="1000" placeholder="코치에게 계획에 대해 말하기 · Enter 로 보내기" aria-label="AI 코치에게 말하기">${esc(st.draft ?? "")}</textarea>
+            <button type="button" class="btn-primary" data-plan-review ${st.busy ? "disabled" : ""}><i data-lucide="send"></i>${rv ? "보내기" : "검토 받기"}</button></div>
+        </section>
+        <aside class="pl-side">
+          ${diff.length ? planDiffHTML(diff) : ""}
+          ${rv ? `<section class="panel"><div class="pl-sh"><h2><i data-lucide="route"></i>기간별 계획</h2></div>
+            <ol class="pl-phases">${rv.phases.map((ph, i) => `<li><span class="pl-pn">${i + 1}</span><div><div class="pl-ph"><b>${esc(ph.title)}</b><em>${esc(ph.period)}</em></div><p>${esc(ph.focus)}</p>
+              ${ph.concept_ids.length ? `<div class="pl-chips">${ph.concept_ids.map((c) => `<a href="#/library/concept/${c}">${esc(d.concepts.find((x) => x.id === c)?.name ?? "")}</a>`).join("")}</div>` : ""}</div></li>`).join("")}</ol></section>` : ""}
+          <section class="panel pl-concepts">
+            <div class="pl-sh"><h2><i data-lucide="chart-no-axes-column"></i>코치가 본 개념</h2><span>우선순위 순</span></div>
+            <p class="pl-legend"><span class="me"></span>내 정답률 <span class="peer"></span>다른 학습자 평균</p>
+            <ul class="pl-clist">${(st.all ? d.concepts : top).map(planConceptHTML).join("")}</ul>
+            ${d.concepts.length > 5 ? `<button type="button" class="btn-ghost sm pl-more" data-plan-all>${st.all ? "접기" : `전체 ${d.concepts.length}개 보기`}</button>` : ""}
+          </section>
+        </aside>
+      </div>`;
   }
 
   // ================= 문제 Deep Dive =================
@@ -5786,9 +5999,12 @@
     if (e.target.closest("[data-print]")) { e.preventDefault(); window.print(); }
   });
   // ================= 오답노트 =================
+  // ① 홈 #/notes — 오늘 복습 배너 · 오답 목록 · 진단(오른쪽)   ② 다시 풀기 #/notes/review — 왼쪽 큐 + 문제, 채점하면 같은 자리에 해설 · 진단
   const noteFilter = { domain: "all", error: "all", openOnly: true, project: null };
+  const NOTE_MIN = 3; // 한 문제 다시 푸는 데 드는 대략의 시간(분)
 
-  function renderNotes() {
+  function renderNotes(sub) {
+    if (sub === "review") return renderNoteReview(route().params);
     const { params } = route();
     noteFilter.domain = params.get("domain") ?? "all";
     noteFilter.project = params.get("project");
@@ -5807,23 +6023,29 @@
             <button type="button" class="nx-btn" data-notion-export title="지금 보이는 오답을 Notion 으로"><i data-lucide="notebook-pen"></i>Notion</button>
           </div>
         </header>
-        <section class="nx-dash print-hide" id="note-stats"></section>
-        <section class="nx-today print-hide" id="note-today"></section>
-        <div class="nx-toolbar print-hide">
-          <div class="nx-chips" id="note-domains">
-            <button data-domain="all">전체</button>
-            ${domains.map((d) => `<button data-domain="${d}"><span class="sw" style="background:${COLOR[d]}"></span>${DOMAIN_NAME[d]}</button>`).join("")}
+        <div class="nx-layout">
+          <div class="nx-main">
+            <section class="nx-hero print-hide" id="note-today"></section>
+            <section class="nx-box">
+              <div class="nx-toolbar print-hide">
+                <div class="nx-chips" id="note-domains">
+                  <button data-domain="all">전체</button>
+                  ${domains.map((d) => `<button data-domain="${d}"><span class="sw" style="background:${COLOR[d]}"></span>${DOMAIN_NAME[d]}</button>`).join("")}
+                </div>
+                <div class="nx-filters">
+                  <select class="nx-select" id="note-error" aria-label="틀린 이유">
+                    <option value="all">틀린 이유: 전체</option>
+                    ${Object.entries(ERROR_TYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}
+                  </select>
+                  <label class="nx-check"><input type="checkbox" id="note-open" /> 안 푼 것만</label>
+                  <span class="nx-count" id="note-count"></span>
+                </div>
+              </div>
+              <div class="nx-list" id="note-list"></div>
+            </section>
           </div>
-          <div class="nx-filters">
-            <select class="nx-select" id="note-error" aria-label="틀린 이유">
-              <option value="all">틀린 이유: 전체</option>
-              ${Object.entries(ERROR_TYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}
-            </select>
-            <label class="nx-check"><input type="checkbox" id="note-open" /> 안 푼 것만</label>
-            <span class="nx-count" id="note-count"></span>
-          </div>
+          <aside class="nx-side print-hide" id="note-stats"></aside>
         </div>
-        <div class="nx-list" id="note-list"></div>
       </div>`;
 
     $("#note-error").value = noteFilter.error;
@@ -5835,8 +6057,6 @@
       if (dom) { noteFilter.domain = dom.dataset.domain; return renderNoteList(); }
       const etype = e.target.closest("[data-filter-error]");
       if (etype) { noteFilter.error = etype.dataset.filterError; $("#note-error").value = noteFilter.error; noteFilter.openOnly = true; $("#note-open").checked = true; renderNoteList(); return $("#note-list")?.scrollIntoView({ behavior: "smooth" }); }
-      const retry = e.target.closest("[data-retry]");
-      if (retry) return retryModal(retry.dataset.retry);
       const rx = e.target.closest("[data-prescribe]");
       if (rx) return prescribe();
       const del = e.target.closest("[data-del-note]");
@@ -5844,11 +6064,14 @@
         title: "오답노트에서 삭제할까요?", text: "이 문제의 오답 기록이 삭제돼요.",
         run: () => { Store.deleteNote(del.dataset.delNote); renderNoteList(); toast("삭제했어요"); },
       });
+      // 줄의 빈 곳을 누르면 그 문제부터 다시 풀기
+      const row = e.target.closest("[data-note-row]");
+      if (row && !e.target.closest("a, button, select, label")) go(noteReviewHref({ start: row.dataset.noteRow }));
     };
     view.onchange = (e) => {
       if (e.target.id === "note-error") { noteFilter.error = e.target.value; renderNoteList(); }
       if (e.target.id === "note-open") { noteFilter.openOnly = e.target.checked; renderNoteList(); }
-      if (e.target.dataset.setError) { Store.setErrorType(e.target.dataset.setError, e.target.value); renderNoteStats(); }
+      if (e.target.dataset.setError) { Store.setErrorType(e.target.dataset.setError, e.target.value); renderNoteList(); }
     };
   }
 
@@ -5857,72 +6080,89 @@
   const ERROR_COLOR = { concept_gap: "#1F5FE0", misapplication: "#E8743B", calculation: "#1BAF7A", misread: "#5B3FD0", trap: "#E0B12E", time_pressure: "#D6457A", unknown: "#C3C7D1" };
   // 다시 풀 때: 틀린 지 1 · 3 · 7일째 (간격 반복 · 서버 알림과 같은 REVIEW_DAYS). 지난 단계는 오늘 몫으로 넘긴다
   const reviewStage = (w) => { const age = Math.floor((Date.now() - w.createdAt) / DAY); return { age, due: age >= 1, next: REVIEW_DAYS.find((d) => d > age) ?? null }; };
+  const noteReviewHref = (q = {}) => {
+    const sp = new URLSearchParams();
+    if (noteFilter.project) sp.set("project", noteFilter.project);
+    Object.entries(q).forEach(([k, v]) => v != null && sp.set(k, v));
+    const s = sp.toString();
+    return `/notes/review${s ? `?${s}` : ""}`;
+  };
+  const errTag = (k) => `<span class="nx-etag" style="--dot:${ERROR_COLOR[k] ?? "#C3C7D1"}">${esc(k === "unknown" || !ERROR_TYPES[k] ? "미분류" : ERROR_TYPES[k])}</span>`;
+  // 보기 번호 → ①②… (단답형은 답 그대로)
+  const CIRCLED = "①②③④⑤⑥⑦⑧⑨";
+  const myAnswerLabel = (p, ans) => {
+    if (!ans) return "–";
+    if (!isShort(p) && /^\d$/.test(ans)) return `${CIRCLED[Number(ans) - 1] ?? ans} ${plainMath(p.choices[Number(ans) - 1] ?? "").slice(0, 24)}`;
+    return ans.length > 24 ? `${ans.slice(0, 24)}…` : ans;
+  };
 
-  function donutSVG(parts, size = 132) {
-    const total = parts.reduce((a, p) => a + p.n, 0) || 1, r = size / 2 - 12, c = 2 * Math.PI * r;
-    let off = 0;
-    const segs = parts.map((p) => {
-      const len = (p.n / total) * c;
-      const s = `<circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${p.color}" stroke-width="18"
-        stroke-dasharray="${Math.max(0, len - 2).toFixed(1)} ${c.toFixed(1)}" stroke-dashoffset="${(-off).toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/>`;
-      off += len;
-      return s;
-    }).join("");
-    return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="틀린 이유 비율">
-      <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="#F1F2F5" stroke-width="18"/>${segs}
-      <text x="50%" y="48%" text-anchor="middle" class="nx-dn">${parts.reduce((a, p) => a + p.n, 0)}</text>
-      <text x="50%" y="63%" text-anchor="middle" class="nx-dl">남은 오답</text></svg>`;
-  }
+  const ringHTML = (part, label, sub, size = 104) => {
+    const r = size / 2 - 9, c = 2 * Math.PI * r;
+    return `<div class="nx-ring" style="width:${size}px;height:${size}px"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
+      <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="#EEF0F4" stroke-width="12"/>
+      ${part > 0 ? `<circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round"
+        stroke-dasharray="${(c * Math.min(1, part)).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/>` : ""}</svg>
+      <span><b>${label}</b><small>${sub}</small></span></div>`;
+  };
 
-  // 대시보드: 숫자 · 틀린 이유 · 약한 개념 · 최근 8주 · 오늘 복습
+  // 오른쪽 진단: 극복 현황 · 왜 틀렸나 · 약한 개념 · 최근 8주   +   위쪽 오늘 복습 배너
   function renderNoteStats() {
     const notes = scopedNotes(), open = notes.filter((w) => !w.resolvedAt);
+    const done = notes.length - open.length;
     const week = notes.filter((w) => w.resolvedAt && w.resolvedAt > Date.now() - 7 * DAY).length;
-    const rate = notes.length ? Math.round((notes.filter((w) => w.resolvedAt).length / notes.length) * 100) : 0;
+    const rate = notes.length ? done / notes.length : 0;
     const byType = Object.keys(ERROR_TYPES).map((k) => ({ k, n: open.filter((w) => w.errorType === k).length, color: ERROR_COLOR[k] ?? "#C3C7D1" })).filter((p) => p.n);
+    const maxType = Math.max(1, ...byType.map((p) => p.n));
     const byConcept = {};
     open.forEach((w) => { const cid = Store.problem(w.problemId).conceptIds[0]; if (cid) byConcept[cid] = (byConcept[cid] ?? 0) + 1; });
     const weak = Object.entries(byConcept).sort((a, b) => b[1] - a[1]).slice(0, 5);
-    const maxWeak = weak[0]?.[1] ?? 1;
     const weeks = [...Array(8)].map((_, i) => {
       const end = Date.now() - (7 - i) * 7 * DAY, start = end - 7 * DAY;
       return { made: notes.filter((w) => w.createdAt > start && w.createdAt <= end).length, done: notes.filter((w) => w.resolvedAt > start && w.resolvedAt <= end).length };
     });
     const maxW = Math.max(1, ...weeks.flatMap((w) => [w.made, w.done]));
+    const top = byType.filter((p) => p.k !== "unknown").sort((a, b) => b.n - a.n)[0];
+    const TIP = { concept_gap: "개념 레슨부터 다시 보는 게 빨라요", misapplication: "예제를 따라 풀며 언제 쓰는지 익혀 보세요", calculation: "풀이를 한 줄씩 적고 검산하는 습관을 들여요", misread: "조건에 밑줄을 긋고 무엇을 구하는지 먼저 적어요", trap: "자주 틀리는 점을 레슨에서 확인해 보세요", time_pressure: "시간을 재고 짧은 세트로 연습해요" };
     $("#note-stats").innerHTML = notes.length ? `
-      <div class="nx-tiles">
-        <div><span>남은 오답</span><b>${open.length}</b></div>
-        <div><span>이번 주 극복</span><b>${week}</b></div>
-        <div><span>극복률</span><b>${rate}<small>%</small></b></div>
-      </div>
-      <div class="nx-card"><h2>왜 틀렸나</h2>
-        ${byType.length ? `<div class="nx-donut">${donutSVG(byType)}<ul>${byType.map((p) => `<li><button type="button" data-filter-error="${p.k}"><i style="background:${p.color}"></i>${ERROR_TYPES[p.k]}<b>${p.n}</b></button></li>`).join("")}</ul></div>
-          <p class="nx-tip">${(() => { const top = byType.filter((p) => p.k !== "unknown").sort((a, b) => b.n - a.n)[0]; return top ? `가장 많은 이유 <b>${ERROR_TYPES[top.k]}</b> · ${{ concept_gap: "개념 레슨부터 다시 보는 게 빨라요", misapplication: "예제를 따라 풀며 언제 쓰는지 익혀 보세요", calculation: "풀이를 한 줄씩 적고 검산하는 습관을 들여요", misread: "조건에 밑줄을 긋고 무엇을 구하는지 먼저 적어요", trap: "자주 틀리는 점을 레슨에서 확인해 보세요", time_pressure: "시간을 재고 짧은 세트로 연습해요" }[top.k] ?? ""}` : "카드의 '틀린 이유'를 골라 두면 원인별로 진단해 드려요"; })()}</p>`
+      <section class="nx-card"><div class="nx-ch"><h2>극복 현황</h2><span>이번 주 극복 ${week}</span></div>
+        <div class="nx-overcome">${ringHTML(rate, `${Math.round(rate * 100)}%`, "극복률")}
+          <dl><div><dt>남은 오답</dt><dd>${open.length}</dd></div><div><dt>극복</dt><dd>${done}</dd></div><div><dt>전체</dt><dd>${notes.length}</dd></div></dl></div></section>
+      <section class="nx-card"><div class="nx-ch"><h2>왜 틀렸나</h2><span>남은 오답 기준</span></div>
+        ${byType.length ? `<ul class="nx-why-bars">${byType.map((p) => `<li><button type="button" data-filter-error="${p.k}" title="${ERROR_TYPES[p.k]}만 보기">
+          <span class="l">${ERROR_TYPES[p.k]}</span><span class="track"><i style="width:${(p.n / maxType) * 100}%;background:${p.color}"></i></span><b>${p.n}</b></button></li>`).join("")}</ul>
+          <p class="nx-tip">${top ? `가장 많은 이유 <b>${ERROR_TYPES[top.k]}</b> · ${TIP[top.k] ?? ""}` : "다시 풀 때 '틀린 이유'를 골라 두면 원인별로 진단해 드려요"}</p>`
           : `<p class="nx-tip">남은 오답이 없어요</p>`}
-      </div>
-      <div class="nx-card"><h2>약한 개념</h2>
-        ${weak.length ? `<ul class="nx-weak">${weak.map(([cid, n]) => `<li><a href="#/library/concept/${cid}"><span class="l">${esc(concept(cid)?.name ?? cid)}</span>
-          <span class="track"><i style="width:${(n / maxWeak) * 100}%"></i></span><b>${n}</b></a></li>`).join("")}</ul>
-          <button type="button" class="nx-btn primary" data-prescribe><i data-lucide="pill"></i>약한 개념으로 맞춤 5문제</button>` : `<p class="nx-tip">아직 약한 개념이 없어요</p>`}
-      </div>
-      <div class="nx-card"><h2>최근 8주</h2>
+      </section>
+      <section class="nx-card"><div class="nx-ch"><h2>약한 개념</h2><span>남은 오답 수</span></div>
+        ${weak.length ? `<ul class="nx-weak">${weak.map(([cid, n]) => `<li><a href="#/library/course/${esc(subjectOf(cid)?.id ?? "")}?c=${esc(cid)}"><span class="l">${esc(concept(cid)?.name ?? cid)}</span><b>${n}</b></a></li>`).join("")}</ul>
+          <button type="button" class="nx-btn primary wide" data-prescribe><i data-lucide="pill"></i>약한 개념으로 맞춤 5문제</button>` : `<p class="nx-tip">아직 약한 개념이 없어요</p>`}
+      </section>
+      <section class="nx-card"><div class="nx-ch"><h2>최근 8주</h2></div>
         <div class="nx-weeks" role="img" aria-label="주별 새 오답과 극복 수">${weeks.map((w, i) => `<div class="wk"><span class="bars"><i class="made" style="height:${(w.made / maxW) * 100}%"></i><i class="done" style="height:${(w.done / maxW) * 100}%"></i></span><small>${i === 7 ? "이번 주" : `${7 - i}주 전`}</small></div>`).join("")}</div>
         <p class="nx-legend"><span><i class="made"></i>새 오답</span><span><i class="done"></i>극복</span></p>
-      </div>` : "";
-    // 오늘 복습: 틀린 지 하루가 지난, 아직 극복 못 한 오답을 오래된 순으로
+      </section>` : "";
+
+    // 오늘 복습 배너: 틀린 지 하루가 지난, 아직 극복 못 한 오답을 오래된 순으로
     const due = open.filter((w) => reviewStage(w).due).sort((a, b) => a.createdAt - b.createdAt);
-    $("#note-today").innerHTML = due.length ? `
-      <h2>오늘 다시 풀 오답 <small>${due.length}문제 · 틀린 지 1·3·7일째에 다시 풀면 오래 기억해요</small></h2>
-      <div class="nx-due">${due.slice(0, 6).map((w) => { const p = Store.problem(w.problemId), st = reviewStage(w);
-        return `<button type="button" data-retry="${w.id}"><span class="age">${st.age}일째</span><span class="q" data-math>${esc(plainMath(p.stem).slice(0, 60))}${p.stem.length > 60 ? "…" : ""}</span><span class="go">다시 풀기</span></button>`; }).join("")}</div>` : "";
+    const pool = due.length ? due : open.slice().sort((a, b) => a.createdAt - b.createdAt);
+    $("#note-today").innerHTML = !open.length ? "" : `
+      <div class="nx-hero-top">
+        <div><span class="nx-eyebrow">${due.length ? "오늘 다시 풀 오답" : "오늘 복습할 오답은 없어요"}</span>
+          <h2>${due.length ? `${due.length}문제 · 약 ${due.length * NOTE_MIN}분` : `남은 오답 ${open.length}문제`}</h2>
+          <p>${due.length ? "틀린 지 1·3·7일째에 다시 풀면 오래 기억해요" : "미리 풀어 두면 다음 복습이 가벼워요"}</p></div>
+        <a class="nx-go" href="#${noteReviewHref(due.length ? {} : { all: 1 })}"><i data-lucide="play"></i>${due.length ? `${due.length}문제 이어서 풀기` : "미리 풀어 보기"}</a>
+      </div>
+      <div class="nx-hero-q">${pool.slice(0, 4).map((w) => { const p = Store.problem(w.problemId), st = reviewStage(w);
+        return `<a href="#${noteReviewHref({ start: w.id, ...(due.length ? {} : { all: 1 }) })}"><span class="top"><span class="age">${st.age ? `${st.age}일째` : "오늘"}</span>${errTag(w.errorType)}</span>
+          <span class="q" data-math>${esc(plainMath(p.stem).slice(0, 70))}${p.stem.length > 70 ? "…" : ""}</span></a>`; }).join("")}</div>`;
   }
 
   // 처방: 약한 개념으로 맞춤 문제 — 새 대화에서 만든다
-  function prescribe() {
+  function prescribe(cids = null) {
     const open = scopedNotes().filter((w) => !w.resolvedAt);
     const byConcept = {};
     open.forEach((w) => { const cid = Store.problem(w.problemId).conceptIds[0]; if (cid) byConcept[cid] = (byConcept[cid] ?? 0) + 1; });
-    const names = Object.entries(byConcept).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([cid]) => concept(cid)?.name).filter(Boolean);
+    const names = (cids ?? Object.entries(byConcept).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([cid]) => cid)).map((cid) => concept(cid)?.name).filter(Boolean);
     if (!names.length) return toast("남은 오답이 없어요");
     ask({ projectId: noteFilter.project || null, text: `${names.join(", ")} 개념으로 내가 자주 틀리는 유형 위주로 5문제 내줘`, files: [] });
   }
@@ -5937,56 +6177,171 @@
       .sort((a, b) => (!!a.resolvedAt - !!b.resolvedAt) || b.createdAt - a.createdAt);
     $("#note-count").textContent = `${list.length}문제`;
     notionDoc = () => ({ kind: "notes", title: `오답노트 ${new Date().toLocaleDateString("ko-KR")}`, md: mdNotes(list) });
-    $("#note-list").innerHTML = list.length ? list.map((w) => {
+    $("#note-list").innerHTML = list.length ? list.map((w, i) => {
       const p = Store.problem(w.problemId);
       const c = concept(p.conceptIds[0]) ?? { id: "", name: DOMAIN_NAME[p.domain] };
       const st = reviewStage(w);
       return `
-        <article class="nx-note note ${w.resolvedAt ? "resolved" : ""}">
-          <header class="nx-note-top">
-            <span class="nx-subj"><span class="sw" style="background:${COLOR[p.domain]}"></span>${esc(subjectOf(c.id)?.name ?? DOMAIN_NAME[p.domain])}</span>
-            ${c.id ? `<a class="nx-concept" href="#/library/concept/${c.id}">${esc(c.name)}</a>` : ""}
-            <span class="nx-diff" title="난이도 ${p.difficulty}">난이도 ${p.difficulty}</span>
-            ${w.resolvedAt ? '<span class="nx-done"><i data-lucide="check"></i>극복</span>' : st.next ? `<span class="nx-next">${st.next - st.age === 1 ? "내일" : `${st.next - st.age}일 뒤`} 복습</span>` : ""}
-            <time>${relTime(w.createdAt)}</time>
-          </header>
-          <p class="nx-stem stem" data-math>${esc(p.stem)}</p>
-          ${isShort(p) ? `<div class="nx-short"><span>${TYPE_LABEL[ptype(p)] ?? "단답형"}</span>내 답 <b>${esc((w.answer || "–").length > 80 ? `${w.answer.slice(0, 80)}…` : w.answer || "–")}</b></div>` : `
-          <ol class="nx-choices">
-            ${p.choices.map((ch, i) => `<li class="${String(i + 1) === w.answer ? "mine" : ""}"><span class="n">${i + 1}</span><span data-math>${esc(ch)}</span>${String(i + 1) === w.answer ? "<em>내 답</em>" : ""}</li>`).join("")}
-          </ol>`}
-          <footer class="nx-foot print-hide">
-            <label class="nx-why" style="--dot:${ERROR_COLOR[w.errorType] ?? "#C3C7D1"}"><i></i>
-              <select data-set-error="${w.id}" aria-label="틀린 이유">
-                ${Object.entries(ERROR_TYPES).map(([k, v]) => `<option value="${k}" ${w.errorType === k ? "selected" : ""}>${k === "unknown" ? "틀린 이유 고르기" : v}</option>`).join("")}
-              </select></label>
-            <div class="nx-acts">
-              ${c.id ? `<a class="nx-btn" href="#/library/concept/${c.id}"><i data-lucide="book-open"></i>개념 레슨</a>` : ""}
-              ${Store.mode === "api" ? `<a class="nx-btn" href="#/dive/${w.problemId}"><i data-lucide="scan-search"></i>Deep Dive</a>` : ""}
-              <button class="nx-btn icon" data-del-note="${w.id}" title="삭제" aria-label="삭제"><i data-lucide="trash-2"></i></button>
-              <button class="nx-btn primary" data-retry="${w.id}"><i data-lucide="rotate-ccw"></i>${w.resolvedAt ? "한 번 더 풀기" : "다시 풀기"}</button>
+        <article class="nx-row note ${w.resolvedAt ? "resolved" : ""}" data-note-row="${w.id}" style="--c:${COLOR[p.domain]}">
+          <span class="nx-num">${i + 1}</span>
+          <div class="nx-rbody">
+            <div class="nx-rtags">
+              <span class="nx-ctag"><span class="sw"></span>${esc(c.name)}</span>
+              ${errTag(w.errorType)}
+              <span class="nx-meta">난이도 ${p.difficulty} · ${relTime(w.createdAt)}</span>
+              ${w.resolvedAt ? '<span class="nx-done"><i data-lucide="check"></i>극복</span>' : st.next ? `<span class="nx-next">${st.next - st.age === 1 ? "내일" : `${st.next - st.age}일 뒤`} 복습</span>` : ""}
             </div>
-          </footer>
+            <p class="nx-stem stem" data-math>${esc(p.stem)}</p>
+            <div class="nx-print">${isShort(p) ? `<p>내 답 <b>${esc(w.answer || "–")}</b></p>` : `<ol class="nx-choices">${p.choices.map((ch, j) => `<li class="${String(j + 1) === w.answer ? "mine" : ""}"><span class="n">${j + 1}</span><span data-math>${esc(ch)}</span>${String(j + 1) === w.answer ? "<em>내 답</em>" : ""}</li>`).join("")}</ol>`}</div>
+          </div>
+          <div class="nx-rfoot print-hide"><span class="nx-mine" title="지난번 내 답">내 답 <b data-math>${esc(myAnswerLabel(p, w.answer))}</b></span>
+          <div class="nx-racts">
+            <label class="nx-why" style="--dot:${ERROR_COLOR[w.errorType] ?? "#C3C7D1"}" title="틀린 이유"><i></i>
+              <select data-set-error="${w.id}" aria-label="틀린 이유">
+                ${Object.entries(ERROR_TYPES).map(([k, v]) => `<option value="${k}" ${w.errorType === k ? "selected" : ""}>${k === "unknown" ? "틀린 이유" : v}</option>`).join("")}
+              </select></label>
+            ${Store.mode === "api" ? `<a class="nx-btn icon" href="#/dive/${w.problemId}" title="Deep Dive" aria-label="Deep Dive"><i data-lucide="scan-search"></i></a>` : ""}
+            <button class="nx-btn icon" data-del-note="${w.id}" title="삭제" aria-label="삭제"><i data-lucide="trash-2"></i></button>
+            <a class="nx-btn primary" href="#${noteReviewHref({ start: w.id, ...(w.resolvedAt ? { all: 1 } : {}) })}"><i data-lucide="rotate-ccw"></i>${w.resolvedAt ? "한 번 더" : "다시 풀기"}</a>
+          </div></div>
         </article>`;
     }).join("") : `
       <div class="nx-empty"><i data-lucide="party-popper"></i><b>${noteFilter.openOnly ? "남은 오답이 없어요" : "오답이 없어요"}</b><span>문제를 풀다 틀리면 여기에 모여요</span></div>`;
     icons();
   }
 
-  function retryModal(noteId) {
-    const w = Store.state.wrongNotes.find((n) => n.id === noteId);
-    openSheet({
-      title: "다시 풀기",
-      body: problemHTML(w.problemId),
-      onMount(sheet) {
-        const ctx = { projectId: w.projectId };
-        const redraw = (box, attempt) => {
-          redrawCard(box, attempt);
-          if (navKey() === "notes") renderNoteList();
-        };
-        sheet.addEventListener("click", (e) => { if (!handleProblemExtras(e)) handleAnswer(e, ctx, redraw); });
-      },
-    });
+  // ---------- ② 다시 풀기 · ③ 채점 · 진단 ----------
+  // 큐: 오늘 복습할 오답(없으면 남은 오답 전부) — ?start=오답id 그 문제부터, ?concept=개념id 그 개념만, ?all=1 남은 오답 전부
+  let noteRun = null; // { key, ids, i, res: { noteId: attempt }, done }
+  function buildNoteRun(params) {
+    noteFilter.project = params.get("project");
+    const open = scopedNotes().filter((w) => !w.resolvedAt).sort((a, b) => a.createdAt - b.createdAt);
+    const cid = params.get("concept");
+    let list = cid ? open.filter((w) => Store.problem(w.problemId).conceptIds.includes(cid))
+      : params.get("all") ? open : open.filter((w) => reviewStage(w).due);
+    if (!list.length && !cid) list = open;
+    const ids = list.map((w) => w.id);
+    const start = params.get("start");
+    if (start && !ids.includes(start) && Store.state.wrongNotes.some((w) => w.id === start)) ids.unshift(start);
+    return { key: params.toString(), ids, i: Math.max(0, ids.indexOf(start)), res: {}, done: false };
+  }
+
+  function renderNoteReview(params) {
+    if (!noteRun || noteRun.key !== params.toString()) noteRun = buildNoteRun(params);
+    drawNoteReview();
+    view.onclick = (e) => {
+      const r = noteRun;
+      const pick = e.target.closest("[data-rv-pick]");
+      if (pick) { r.i = Number(pick.dataset.rvPick); r.done = false; return drawNoteReview(); }
+      if (e.target.closest("[data-rv-prev]")) return stepNoteRun(-1);
+      if (e.target.closest("[data-rv-next]")) return stepNoteRun(1);
+      if (e.target.closest("[data-rv-finish]")) { r.done = true; return drawNoteReview(); }
+      if (e.target.closest("[data-rv-again]")) {
+        const left = r.ids.filter((id) => !Store.state.wrongNotes.find((w) => w.id === id)?.resolvedAt);
+        noteRun = { ...r, ids: left, i: 0, res: {}, done: false };
+        return drawNoteReview();
+      }
+      const del = e.target.closest("[data-del-note]");
+      if (del) return confirmModal({
+        title: "오답노트에서 뺄까요?", text: "이 문제의 오답 기록이 삭제돼요.",
+        run: () => { Store.deleteNote(del.dataset.delNote); r.ids = r.ids.filter((id) => id !== del.dataset.delNote); r.i = Math.min(r.i, Math.max(0, r.ids.length - 1)); drawNoteReview(); toast("오답노트에서 뺐어요"); },
+      });
+      const w = Store.state.wrongNotes.find((n) => n.id === r.ids[r.i]);
+      if (!w) return;
+      if (handleProblemExtras(e)) return;
+      handleAnswer(e, { projectId: w.projectId }, (box, attempt) => { r.res[w.id] = attempt; drawNoteReview(); });
+    };
+  }
+  const stepNoteRun = (d) => {
+    const r = noteRun;
+    if (!r || r.done) return;
+    const i = r.i + d;
+    if (i < 0) return;
+    if (i >= r.ids.length) { r.done = true; return drawNoteReview(); }
+    r.i = i;
+    drawNoteReview();
+  };
+  // ←/→ 로 이전·다음 (입력 중일 때는 빼고)
+  document.addEventListener("keydown", (e) => {
+    if (route().parts.join("/") !== "notes/review" || e.target.closest?.("input, textarea, select, [contenteditable]") || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "ArrowRight") { e.preventDefault(); stepNoteRun(1); }
+    if (e.key === "ArrowLeft") { e.preventDefault(); stepNoteRun(-1); }
+  });
+
+  function drawNoteReview() {
+    const r = noteRun;
+    const notes = r.ids.map((id) => Store.state.wrongNotes.find((w) => w.id === id)).filter((w) => w && Store.problem(w.problemId));
+    r.ids = notes.map((w) => w.id);
+    r.i = Math.min(r.i, Math.max(0, r.ids.length - 1));
+    const back = `#/notes${noteFilter.project ? `?project=${noteFilter.project}` : ""}`;
+    const crumbs = `<nav class="nx-crumbs print-hide" aria-label="위치"><a href="${back}"><i data-lucide="arrow-left"></i>오답노트</a><span>›</span><b>다시 풀기</b></nav>`;
+    if (!notes.length) {
+      view.innerHTML = `<div class="nx nx-rv">${crumbs}<div class="nx-empty"><i data-lucide="party-popper"></i><b>다시 풀 오답이 없어요</b><span>틀린 문제가 생기면 1·3·7일째에 여기서 다시 풀어요</span><a class="nx-btn primary" href="${back}">오답노트로</a></div></div>`;
+      return icons();
+    }
+    const okN = notes.filter((w) => r.res[w.id]?.correct).length;
+    const badN = notes.filter((w) => r.res[w.id] && !r.res[w.id].correct).length;
+    const status = (w, i) => {
+      const a = r.res[w.id];
+      if (a) return a.correct ? ["극복", "ok"] : ["또 틀림", "bad"];
+      if (i === r.i && !r.done) return ["푸는 중", "now"];
+      return w.resolvedAt ? ["극복", "ok"] : ["대기", ""];
+    };
+    const queue = notes.map((w, i) => {
+      const p = Store.problem(w.problemId), [label, cls] = status(w, i);
+      return `<li><button type="button" class="nx-qi ${i === r.i && !r.done ? "on" : ""}" data-rv-pick="${i}" ${i === r.i && !r.done ? 'aria-current="true"' : ""}>
+        <span class="top"><b>${i + 1}</b>${errTag(w.errorType)}<span class="st ${cls}">${label}</span></span>
+        <span class="q" data-math>${esc(plainMath(p.stem).slice(0, 80))}${p.stem.length > 80 ? "…" : ""}</span></button></li>`;
+    }).join("");
+    const bar = notes.map((w, i) => { const a = r.res[w.id]; return `<i class="${a ? (a.correct ? "ok" : "bad") : i === r.i && !r.done ? "now" : ""}"></i>`; }).join("");
+
+    let main;
+    if (r.done) {
+      const unseen = notes.length - okN - badN;
+      main = `<section class="nx-rv-main nx-rv-sum">
+        ${ringHTML(notes.length ? okN / notes.length : 0, `${okN}/${notes.length}`, "극복", 132)}
+        <h2>${okN === notes.length ? "모두 극복했어요!" : badN ? `${badN}문제는 아직 헷갈려요` : "오늘 복습을 마쳤어요"}</h2>
+        <p>맞힌 문제는 오답노트에서 졸업했어요. ${badN ? "또 틀린 문제는 다음 복습 날 다시 나와요." : ""}${unseen ? ` 안 푼 문제 ${unseen}개는 큐에 남아 있어요.` : ""}</p>
+        <div class="nx-rv-acts">${badN || unseen ? '<button type="button" class="nx-btn" data-rv-again><i data-lucide="rotate-ccw"></i>못 푼 것만 다시</button>' : ""}
+          <a class="nx-btn primary" href="${back}">오답노트로 돌아가기</a></div></section>`;
+    } else {
+      const w = notes[r.i], p = Store.problem(w.problemId), a = r.res[w.id];
+      const c = concept(p.conceptIds[0]);
+      const last = r.i === notes.length - 1;
+      main = `<section class="nx-rv-main">
+        <div class="nx-rv-meta">
+          <span class="nx-ctag" style="--c:${COLOR[p.domain]}"><span class="sw"></span>${esc(subjectOf(c?.id ?? "")?.name ?? DOMAIN_NAME[p.domain])}${c ? ` · ${esc(c.name)}` : ""}</span>
+          <span class="nx-meta">틀린 지 ${reviewStage(w).age}일 · 난이도 ${p.difficulty}</span>
+          <span class="nx-rv-nav"><button type="button" class="nx-btn sm" data-rv-prev ${r.i ? "" : "disabled"}><i data-lucide="chevron-left"></i>이전</button>
+            <button type="button" class="nx-btn sm" data-rv-next>${last ? "끝내기" : "다음"}<i data-lucide="chevron-right"></i></button></span>
+        </div>
+        ${a ? `<div class="nx-verdict ${a.correct ? "ok" : "bad"}"><b>${a.correct ? "극복했어요" : "또 틀렸어요"}</b>
+            <span>${a.correct ? "오답노트에서 졸업했어요 · 일주일 뒤 비슷한 문제로 한 번 더 확인해요" : `다음 복습 ${reviewStage(w).next ? `${reviewStage(w).next - reviewStage(w).age}일 뒤` : "날"} 다시 나와요 · 아래에서 틀린 이유를 골라 두세요`}</span></div>`
+          : w.answer ? `<p class="nx-last"><i data-lucide="history"></i>지난번에는 <b data-math>${esc(myAnswerLabel(p, w.answer))}</b>${isShort(p) ? " 라고 답했어요" : " 를 골랐어요"}. 이번엔 풀이를 적어 가며 풀어 보세요</p>` : ""}
+        ${problemHTML(w.problemId, { attempt: a ?? null })}
+        <div class="nx-rv-acts">
+          ${c ? `<a class="nx-btn" href="#/library/concept/${c.id}"><i data-lucide="book-open"></i>개념 레슨</a>` : ""}
+          ${Store.mode === "api" ? `<a class="nx-btn" href="#/dive/${w.problemId}"><i data-lucide="scan-search"></i>Deep Dive</a>` : ""}
+          <button type="button" class="nx-btn" data-del-note="${w.id}"><i data-lucide="trash-2"></i>오답노트에서 빼기</button>
+          <span class="sp"></span>
+          ${a ? `<button type="button" class="nx-btn primary" ${last ? "data-rv-finish" : "data-rv-next"}>${last ? "결과 보기" : `다음 문제 (${r.i + 2}/${notes.length})`}<i data-lucide="arrow-right"></i></button>`
+            : `<button type="button" class="nx-btn" data-rv-next>${last ? "건너뛰고 끝내기" : "모르겠어요 · 건너뛰기"}</button>`}
+        </div>
+      </section>`;
+    }
+    view.innerHTML = `
+      <div class="nx nx-rv">
+        ${crumbs}
+        <header class="nx-rv-head">
+          <div class="nx-rv-title"><h1>다시 풀기 ${r.done ? "" : `<em>${r.i + 1} / ${notes.length}</em>`}</h1><div class="nx-steps" aria-hidden="true">${bar}</div></div>
+          <div class="nx-rv-right"><span class="nx-meta">극복 ${okN} · 또 틀림 ${badN} · 남은 ${notes.length - okN - badN}</span><a class="nx-btn" href="${back}">그만하고 나가기</a></div>
+        </header>
+        <div class="nx-rv-grid">
+          <aside class="nx-queue"><div class="nx-ch"><h2>${noteRun.key.includes("concept=") ? "이 개념의 오답" : "오늘 큐"}</h2><span>←→ 키로 이동</span></div><ol>${queue}</ol></aside>
+          ${main}
+        </div>
+      </div>`;
+    icons();
   }
 
   // ================= 라이브러리 =================
@@ -6053,30 +6408,56 @@
     ${["good", "learning", "weak", "new"].map((k) => counts[k] ? `<i class="${k}" style="flex:${counts[k]}"></i>` : "").join("")}${total ? "" : '<i class="new" style="flex:1"></i>'}</div>`;
   const countBy = (list, m) => list.reduce((o, c) => ((o[m(c.id)] = (o[m(c.id)] || 0) + 1), o), { good: 0, learning: 0, weak: 0, new: 0 });
 
+  // ① 숙련도 개요 — 칸 하나가 개념 하나 (색 = 숙련도). 과목 줄을 누르면 과목 상세, 칸을 누르면 그 개념을 고른 채로 연다
+  let libAll = false; // 과목별 숙련도: 내 과목만 / 전체
+  const heatCells = (sid, list, m, max = 0) => {
+    const show = max ? list.slice(0, max) : list;
+    return `${show.map((c) => `<a class="lh-cell ${MASTERY[m(c.id)].cls}" href="#/library/course/${sid}?c=${c.id}" title="${esc(c.name)} · ${MASTERY[m(c.id)].name}" aria-label="${esc(c.name)} ${MASTERY[m(c.id)].name}"></a>`).join("")}${max && list.length > max ? `<small class="lh-more">+${list.length - max}</small>` : ""}`;
+  };
+  const studiedSubjects = () => new Set([...Store.state.projects.map((p) => p.subjectId), ...Store.conceptStats().map((s) => pathOf(s.conceptId)[0]?.id)].filter(Boolean));
+
   function renderHub() {
     const m = masteryMap();
-    const studied = new Set([...Store.state.projects.map((p) => p.subjectId), ...Store.conceptStats().map((s) => pathOf(s.conceptId)[0]?.id)].filter(Boolean));
+    const studied = studiedSubjects();
     const mine = SUBJECTS.filter((s) => studied.has(s.id)), rest = SUBJECTS.filter((s) => !studied.has(s.id));
-    const card = (s) => {
-      const list = conceptsOf(s.id), counts = countBy(list, m), part = list.length ? counts.good / list.length : 0;
-      const course = courseMap[s.id];
-      return `<a class="lh-card" href="#/library/course/${s.id}" style="--c:${COLOR[s.domain]}">
-        <div class="lh-card-top">${ringSVG(part)}<span class="lh-pct">${Math.round(part * 100)}%</span>
-          <div><b>${esc(s.name)}</b><small>${esc([course?.exam, course?.level].filter(Boolean).join(" · ") || DOMAIN_NAME[s.domain] || "")}</small></div></div>
-        ${mixBar(counts, list.length)}
-        <small class="lh-counts">${list.length}개 개념 · 익힘 ${counts.good} · 약함 ${counts.weak} · 안 봄 ${counts.new}</small></a>`;
-    };
-    // 오늘 이어서 볼 개념 (내가 공부하는 과목 중에서)
+    const pool = mine.length ? mine : SUBJECTS;
+    const all = pool.flatMap((s) => conceptsOf(s.id));
+    const counts = countBy(all, m);
+    // 오늘 이어서 볼 개념 (내가 공부하는 과목 중에서) · 가장 약한 개념
     const pickFrom = (mine.length ? mine : SUBJECTS.slice(0, 1)).map((s) => nextConcept(conceptsOf(s.id), m)).filter(Boolean);
     const pick = pickFrom.find((c) => m(c.id) === "weak") ?? pickFrom[0];
+    const weakest = all.find((c) => m(c.id) === "weak");
+    const rows = (libAll || !mine.length ? [...mine, ...rest] : mine).map((s) => {
+      const list = conceptsOf(s.id), sc = countBy(list, m), pct = list.length ? Math.round((sc.good / list.length) * 100) : 0;
+      const course = courseMap[s.id];
+      return `<div class="lh-hrow" style="--c:${COLOR[s.domain]}">
+        <a class="lh-hname" href="#/library/course/${s.id}"><b><span class="sw"></span>${esc(s.name)}</b><small>${esc([course?.exam, course?.level].filter(Boolean).join(" · ") || DOMAIN_NAME[s.domain] || "")} · ${list.length}개</small></a>
+        <div class="lh-heat">${heatCells(s.id, list, m, 60)}</div>
+        <span class="lh-hpct">${pct}%</span>
+        <a class="lh-hopen" href="#/library/course/${s.id}">열기<i data-lucide="chevron-right"></i></a></div>`;
+    }).join("");
     $("#lib-body").innerHTML = `
-      ${pick ? `<a class="lh-next" href="#/library/concept/${pick.id}">
-        <span class="lh-eyebrow">${m(pick.id) === "weak" ? "약한 개념부터 다시" : "오늘 이어서 볼 개념"}</span>
-        <b>${esc(pick.name)}</b><small>${esc(pathOf(pick.id).slice(0, -1).map((x) => x.name).join(" › "))}</small>
-        <span class="lh-go">레슨 열기 <i data-lucide="arrow-right"></i></span></a>` : ""}
-      ${mine.length ? `<section class="lh-sec"><h2>내가 공부하는 과목</h2><div class="lh-grid">${mine.map(card).join("")}</div></section>` : ""}
-      <section class="lh-sec"><h2>${mine.length ? "다른 과목" : "과목"}</h2><div class="lh-grid">${rest.map(card).join("")}</div></section>
+      <div class="lh-top3">
+        ${pick ? `<a class="lh-cont" href="#/library/course/${subjectOf(pick.id)?.id}?c=${pick.id}">
+          <span class="lh-eyebrow">${m(pick.id) === "weak" ? "약한 개념부터 다시" : "이어서 학습"}</span>
+          <b>${esc(pick.name)}</b><small>${esc(pathOf(pick.id).slice(0, -1).map((x) => x.name).join(" › "))}</small>
+          <span class="lh-go">이어서<i data-lucide="arrow-right"></i></span></a>` : ""}
+        <div class="lh-kpi"><span>익힌 개념</span><b>${counts.good}<small> / ${all.length}</small></b><small>${mine.length ? "내 과목 기준" : "전체 과목"}</small></div>
+        <div class="lh-kpi weak"><span>약한 개념</span><b>${counts.weak}</b>
+          ${weakest ? `<a href="#/library/course/${subjectOf(weakest.id)?.id}?c=${weakest.id}">약점부터<i data-lucide="chevron-right"></i></a>` : "<small>지금은 없어요</small>"}</div>
+      </div>
+      <section class="lh-panel">
+        <div class="lh-ph"><h2>과목별 숙련도</h2>
+          <div class="lh-ph-r"><ul class="lh-legend">${Object.entries(MASTERY).map(([k, v]) => `<li><i class="${v.cls}"></i>${v.name}</li>`).join("")}</ul>
+            ${mine.length && rest.length ? `<div class="seg"><button type="button" data-lib-all="0" class="${libAll ? "" : "on"}">내 과목 ${mine.length}</button><button type="button" data-lib-all="1" class="${libAll ? "on" : ""}">전체 ${SUBJECTS.length}</button></div>` : ""}</div></div>
+        <div class="lh-hrows">${rows}</div>
+        ${!libAll && mine.length && rest.length ? `<div class="lh-others"><span>다른 과목</span>${rest.map((s) => `<a href="#/library/course/${s.id}" style="--c:${COLOR[s.domain]}"><span class="sw"></span>${esc(s.name)} · ${conceptsOf(s.id).length}</a>`).join("")}</div>` : ""}
+      </section>
       <div id="lh-browse"></div>`;
+    $("#lib-body").onclick = (e) => {
+      const t = e.target.closest("[data-lib-all]");
+      if (t) { libAll = t.dataset.libAll === "1"; renderHub(); }
+    };
     renderBrowse($("#lh-browse"));
     icons();
   }
@@ -6097,70 +6478,114 @@
     };
   }
 
+  // ② 과목 상세 — 왼쪽 과목 목록(작은 히트맵) · 가운데 숙련도 띠 + 단원별 개념 · 오른쪽 고른 개념 (?c=개념id, 고를 때는 주소만 바꾼다)
   function renderCourse(id) {
     const s = concept(id);
     if (!s || s.level !== "subject") return go("/library");
     const m = masteryMap(), list = conceptsOf(id), counts = countBy(list, m);
     const part = list.length ? counts.good / list.length : 0;
     const pick = nextConcept(list, m), course = courseMap[id];
+    const want = route().params.get("c");
+    let sel = list.find((c) => c.id === want) ?? pick ?? list[0];
+    const studied = studiedSubjects();
+    const side = [...SUBJECTS.filter((x) => studied.has(x.id)), ...SUBJECTS.filter((x) => !studied.has(x.id))];
+    const subjRow = (x) => {
+      const xl = conceptsOf(x.id), xc = countBy(xl, m);
+      return `<a class="lh-subj ${x.id === id ? "on" : ""}" href="#/library/course/${x.id}" ${x.id === id ? 'aria-current="page"' : ""} style="--c:${COLOR[x.domain]}">
+        <span class="lh-sn"><b>${esc(x.name)}</b><em>${xl.length ? Math.round((xc.good / xl.length) * 100) : 0}%</em></span>
+        <span class="lh-mini">${xl.slice(0, 40).map((c) => `<i class="${MASTERY[m(c.id)].cls}"></i>`).join("")}</span></a>`;
+    };
+    const units = childrenOf(id);
     view.innerHTML = `
-      <div class="lh">
-        <nav class="lx-crumbs" aria-label="위치"><a href="#/library">라이브러리</a><span>›</span><span>${esc(s.name)}</span></nav>
-        <header class="lh-head">
-          <div class="lh-card-top">${ringSVG(part, 72)}<span class="lh-pct big">${Math.round(part * 100)}%</span>
-            <div><h1>${esc(s.name)}</h1><p>${esc([course?.exam, course?.level, course?.textbook].filter(Boolean).join(" · ") || DOMAIN_NAME[s.domain] || "")}</p></div></div>
-          <ul class="lh-legend">${Object.entries(MASTERY).map(([k, v]) => `<li><i class="${v.cls}"></i>${v.name} <b>${counts[k]}</b></li>`).join("")}</ul>
-        </header>
-        ${pick ? `<a class="lh-next" href="#/library/concept/${pick.id}"><span class="lh-eyebrow">${m(pick.id) === "weak" ? "약한 개념부터 다시" : "다음에 볼 개념"}</span>
-          <b>${esc(pick.name)}</b><small>${esc(pick.unit.name)}</small><span class="lh-go">레슨 열기 <i data-lucide="arrow-right"></i></span></a>` : ""}
-        <p class="lh-help">화살표는 '먼저 알아야 할 개념 → 이어서 배울 개념' 이에요. 개념을 누르면 레슨이 열려요.</p>
-        ${childrenOf(id).map((u, ui) => {
-          const cs = childrenOf(u.id), uc = countBy(cs, m);
-          return `<section class="lh-unit">
-            <header><span class="lh-un">${ui + 1}</span><h2>${esc(u.name)}</h2>${mixBar(uc, cs.length)}<small>익힘 ${uc.good} / ${cs.length}</small></header>
-            <div class="lh-map" data-unit="${esc(u.id)}"><svg class="lh-edges" aria-hidden="true"></svg>
-              ${cs.map((c) => {
-                const outside = c.prerequisites.filter((p) => concept(p) && concept(p).parent_id !== u.id).map((p) => concept(p).name);
-                return `<a class="lh-node ${MASTERY[m(c.id)].cls}${pick?.id === c.id ? " pick" : ""}" href="#/library/concept/${c.id}" data-node="${esc(c.id)}"
-                  title="${esc(MASTERY[m(c.id)].name)}${outside.length ? ` · 먼저: ${esc(outside.join(", "))}` : ""}">
-                  <span class="lh-dot"></span><span class="nm">${esc(c.name)}</span>${outside.length ? `<small>먼저 ${outside.length}개</small>` : ""}</a>`;
-              }).join("")}
-            </div></section>`;
-        }).join("")}
+      <div class="lh lh-course">
+        <nav class="lx-crumbs" aria-label="위치"><a href="#/library"><i data-lucide="arrow-left"></i>라이브러리</a><span>›</span><span>${esc(s.name)}</span></nav>
+        <div class="lh-c3">
+          <aside class="lh-subjs" aria-label="과목">
+            <span class="lh-cap">${studied.size ? "내 과목" : "과목"}</span>
+            ${side.filter((x) => studied.has(x.id)).map(subjRow).join("")}
+            ${studied.size ? `<details ${studied.has(id) ? "" : "open"}><summary>다른 과목 ${side.length - studied.size}</summary>${side.filter((x) => !studied.has(x.id)).map(subjRow).join("")}</details>` : side.map(subjRow).join("")}
+          </aside>
+          <section class="lh-cmain">
+            <header class="lh-chead">
+              <div class="lh-card-top">${ringSVG(part, 64)}<span class="lh-pct mid">${Math.round(part * 100)}%</span>
+                <div><h1>${esc(s.name)}</h1><p>${esc([course?.exam, course?.level, course?.textbook].filter(Boolean).join(" · ") || DOMAIN_NAME[s.domain] || "")} · ${list.length}개 개념</p></div></div>
+              ${pick ? `<a class="btn-primary" href="#/library/concept/${pick.id}"><i data-lucide="play"></i>${m(pick.id) === "weak" ? "약한 개념부터" : counts.new === list.length ? "처음부터 학습" : "이어서 학습"}</a>` : ""}
+            </header>
+            <div class="lh-strip">
+              <div class="lh-strip-h"><b>숙련도</b><ul class="lh-legend">${Object.entries(MASTERY).map(([k, v]) => `<li><i class="${v.cls}"></i>${v.name} <b>${counts[k]}</b></li>`).join("")}</ul></div>
+              <div class="lh-band">${units.map((u) => { const cs = childrenOf(u.id); return cs.length ? `<div class="lh-bu" style="flex:${cs.length}">
+                <div class="lh-bcells">${cs.map((c) => `<button type="button" class="lh-bc ${MASTERY[m(c.id)].cls} ${c.id === sel?.id ? "sel" : ""}" data-pick-concept="${c.id}" title="${esc(c.name)} · ${MASTERY[m(c.id)].name}" aria-label="${esc(c.name)}"></button>`).join("")}</div>
+                <small>${esc(u.name)}</small></div>` : ""; }).join("")}</div>
+            </div>
+            ${units.map((u, ui) => {
+              const cs = childrenOf(u.id), uc = countBy(cs, m);
+              return `<section class="lh-u">
+                <header><span class="lh-un">${ui + 1}</span><h2>${esc(u.name)}</h2><small>${cs.length}개 · 익힘 ${uc.good}${uc.weak ? ` · 약함 ${uc.weak}` : ""}</small></header>
+                <div class="lh-crows">${cs.map((c) => lhConceptRow(c, m, sel)).join("")}</div></section>`;
+            }).join("")}
+          </section>
+          <aside class="lh-detail" id="lh-detail">${sel ? lhDetailHTML(sel, m, id) : ""}</aside>
+        </div>
       </div>`;
     icons();
-    drawEdges();
+    view.onclick = (e) => {
+      const b = e.target.closest("[data-pick-concept]");
+      if (b) {
+        sel = concept(b.dataset.pickConcept);
+        history.replaceState(null, "", `#/library/course/${id}?c=${sel.id}`);
+        $$("[data-pick-concept]", view).forEach((x) => { const on = x.dataset.pickConcept === sel.id; x.classList.toggle("sel", on); if (x.matches(".lh-crow")) x.setAttribute("aria-pressed", on); });
+        $("#lh-detail").innerHTML = lhDetailHTML({ ...sel, unit: concept(sel.parent_id) }, m, id);
+        icons();
+        if (matchMedia("(max-width: 1100px)").matches) $("#lh-detail").scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+      }
+      if (e.target.closest("[data-lh-practice]")) {
+        const c = concept(e.target.closest("[data-lh-practice]").dataset.lhPractice);
+        ask({ text: `${c.name} 개념으로 ${m(c.id) === "weak" ? "기본부터 차근차근" : "실력을 확인할 수 있는"} 문제 5개 내줘` });
+      }
+    };
   }
 
-  // 같은 단원 안의 선수 관계를 화살표로 (화면 폭이 바뀌면 다시 그린다)
-  function drawEdges() {
-    $$(".lh-map").forEach((map) => {
-      const draw = () => {
-        const svg = $(".lh-edges", map), box = map.getBoundingClientRect();
-        const pos = Object.fromEntries($$("[data-node]", map).map((n) => {
-          const r = n.getBoundingClientRect();
-          return [n.dataset.node, { x: r.left - box.left, y: r.top - box.top, w: r.width, h: r.height }];
-        }));
-        svg.setAttribute("width", box.width);
-        svg.setAttribute("height", box.height);
-        let out = "";
-        for (const [id, b] of Object.entries(pos)) {
-          for (const p of concept(id)?.prerequisites ?? []) {
-            const a = pos[p];
-            if (!a) continue;
-            const sameRow = Math.abs(a.y - b.y) < 8;
-            const [x1, y1, x2, y2] = sameRow ? [a.x + a.w, a.y + a.h / 2, b.x, b.y + b.h / 2] : [a.x + a.w / 2, a.y + a.h, b.x + b.w / 2, b.y];
-            const mid = sameRow ? `C${(x1 + x2) / 2},${y1} ${(x1 + x2) / 2},${y2}` : `C${x1},${(y1 + y2) / 2} ${x2},${(y1 + y2) / 2}`;
-            const [ex, ey] = sameRow ? [x2 - 3, y2] : [x2, y2 - 3];
-            const head = sameRow ? `M${ex},${ey} l-9,-5.5 l0,11 z` : `M${ex},${ey} l-5.5,-9 l11,0 z`;
-            out += `<path d="M${x1},${y1} ${mid} ${sameRow ? ex - 6 : ex},${sameRow ? ey : ey - 6}" fill="none" stroke="#8FA9E6" stroke-width="1.8"/><path d="${head}" fill="#4F75D4"/>`;
-          }
-        }
-        svg.innerHTML = out;
-      };
-      if (!map._ro) { map._ro = new ResizeObserver(draw); map._ro.observe(map); }
-      draw();
-    });
+  const lhAcc = (cid) => Store.conceptStats().find((x) => x.conceptId === cid);
+  function lhConceptRow(c, m, sel) {
+    const st = lhAcc(c.id);
+    const outside = c.prerequisites.filter((p) => concept(p) && concept(p).parent_id !== c.parent_id).length;
+    return `<button type="button" class="lh-crow lh-crow-${MASTERY[m(c.id)].cls} ${c.id === sel?.id ? "sel" : ""}" data-pick-concept="${c.id}" aria-pressed="${c.id === sel?.id}">
+      <i class="lh-dot ${MASTERY[m(c.id)].cls}"></i><span class="nm">${esc(c.name)}</span>
+      ${outside ? `<small title="다른 단원에서 먼저 알아야 할 개념 ${outside}개">먼저 ${outside}</small>` : ""}
+      <em>${st ? `${Math.round(st.accuracy * 100)}%` : "–"}</em></button>`;
+  }
+
+  function lhDetailHTML(c, m, sid) {
+    const k = m(c.id), st = lhAcc(c.id);
+    const unit = c.unit ?? concept(c.parent_id);
+    const open = Store.state.wrongNotes.filter((w) => !w.resolvedAt && Store.problem(w.problemId)?.conceptIds.includes(c.id)).length;
+    const pre = c.prerequisites.map(concept).filter(Boolean);
+    const nextC = conceptsOf(sid).filter((x) => x.prerequisites.includes(c.id));
+    const quiz = (() => { try { return JSON.parse(localStorage.getItem(`eureka.lessonQuiz.${c.id}`) || "null")?.score ?? null; } catch { return null; } })();
+    const mini = (x) => subjectOf(x.id)?.id === sid
+      ? `<button type="button" class="lh-link" data-pick-concept="${x.id}"><i class="lh-dot ${MASTERY[m(x.id)].cls}"></i>${esc(x.name)}</button>`
+      : `<a class="lh-link" href="#/library/course/${subjectOf(x.id)?.id}?c=${x.id}"><i class="lh-dot ${MASTERY[m(x.id)].cls}"></i>${esc(x.name)}<small>${esc(subjectOf(x.id)?.name ?? "")}</small></a>`;
+    return `
+      <section class="lh-dcard">
+        <span class="lh-mtag ${MASTERY[k].cls}">${MASTERY[k].name}${st ? ` · ${Math.round(st.accuracy * 100)}%` : ""}</span>
+        <h2>${esc(c.name)}</h2><small>${esc(unit?.name ?? "")}</small>
+        <dl class="lh-dl">
+          <div><dt>내 정답률</dt><dd>${st ? `${Math.round(st.accuracy * 100)}% · ${st.attempts}문제` : "아직 안 풀었어요"}</dd></div>
+          <div><dt>레슨 확인 퀴즈</dt><dd>${quiz == null ? "–" : `${quiz} / 3`}</dd></div>
+          <div><dt>남은 오답</dt><dd class="${open ? "bad" : ""}">${open}</dd></div>
+        </dl>
+        ${st ? `<div class="lh-acc"><i class="${MASTERY[k].cls}" style="width:${Math.round(st.accuracy * 100)}%"></i></div>` : ""}
+        <div class="lh-dacts">
+          <a class="btn-primary" href="#/library/concept/${c.id}"><i data-lucide="book-open"></i>${quiz != null || st ? "레슨 다시 보기" : "레슨 열기"}</a>
+          <button type="button" class="btn-ghost" data-lh-practice="${c.id}"><i data-lucide="pencil-line"></i>이 개념 맞춤 5문제</button>
+          ${open ? `<a class="btn-ghost" href="#/notes/review?concept=${c.id}"><i data-lucide="rotate-ccw"></i>오답 ${open}개 다시 풀기</a>` : ""}
+        </div>
+      </section>
+      ${pre.length || nextC.length ? `<section class="lh-dcard"><h3>선수 · 다음 개념</h3>
+        <div class="lh-chain">${pre.length ? `<span class="cap">먼저 알아야 할 개념</span>${pre.map(mini).join("")}<i data-lucide="arrow-down" class="ar"></i>` : ""}
+          <span class="lh-link cur"><i class="lh-dot ${MASTERY[k].cls}"></i>${esc(c.name)}</span>
+          ${nextC.length ? `<i data-lucide="arrow-down" class="ar"></i><span class="cap">이어서 배울 개념</span>${nextC.map(mini).join("")}` : ""}</div></section>` : ""}`;
   }
 
   function renderTree() {
@@ -6312,7 +6737,7 @@
           <p class="lx-ans" hidden data-math><b>답</b> ${esc(L.example.answer)}</p></div>
       </section>
       ${L.pitfalls?.length ? `<section class="lx-sec"><h2>자주 틀리는 점</h2><ul class="lx-pit">${L.pitfalls.map((p) => `<li data-math>${esc(p)}</li>`).join("")}</ul>
-        ${myWrong ? `<p class="lx-note">이 개념에서 내가 틀린 문제가 <b>${myWrong}개</b> 있어요. <a href="#/notes">오답노트에서 보기</a></p>` : ""}</section>` : ""}
+        ${myWrong ? `<p class="lx-note">이 개념에서 내가 틀린 문제가 <b>${myWrong}개</b> 있어요. <a href="#/notes/review?concept=${id}">다시 풀기</a></p>` : ""}</section>` : ""}
       <section class="lx-sec" id="lx-quiz"><h2>확인 퀴즈</h2>
         ${quizDone ? `<p class="lx-note">지난번 ${quizDone.score} / 3 맞혔어요. 다시 풀어 봐도 돼요.</p>` : ""}
         ${L.quiz.map((q, i) => `<div class="lx-quiz" data-q="${i}"><p data-math><b>${i + 1}.</b> ${esc(q.question)}</p>
