@@ -17,7 +17,7 @@ from education.api.routers.sessions import session_detail
 from education.db import models as m
 from education.db.session import session_factory
 from education.schemas import ConceptLevel
-from education.services import answer_key, explain, generator, jobs, learning, materials, quota, tutor
+from education.services import answer_key, explain, generator, jobs, learning, materials, quota, textbooks, tutor
 from education.services.llm import LLMError, get_llm
 
 router = APIRouter(prefix="/projects", tags=["프로젝트"])
@@ -343,12 +343,14 @@ def generate_from_past(project_id: UUID, body: GenerateIn, user: CurrentUser, db
     difficulty = min(5, max(1, base + LEVEL_SHIFT[body.level]))
     # 형식·보기 개수는 코스가 아니라 올린 기출대로 (예: 고등 미적분 코스에 편입 4지선다 기출)
     formats, choice_count = generator.past_format(past)
+    concept_name = db.get(m.Concept, concept_id).name
+    excerpt = textbooks.context_for(db, user, project, f"{concept_name} {exemplars[0].stem[:200] if exemplars else ''}")
     try:
         report = generator.generate_problems(
             db, llm, concept_id=concept_id, difficulty=difficulty, count=body.count, user=user,
             question_type=project.question_type, exemplars=exemplars, owner=user if exemplars else None,
             textbook=tutor.textbook_label(project), choice_count=choice_count,
-            formats=formats if project.question_type == "auto" else None)
+            formats=formats if project.question_type == "auto" else None, textbook_excerpt=excerpt or None)
     except LLMError:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, "AI 응답이 원활하지 않아요. 잠시 후 다시 시도해 주세요") from None
     if not report.accepted:

@@ -20,7 +20,7 @@ from education.harness.trace import Trace
 from education.config import get_settings
 from education.db import models as m
 from education.schemas import Domain, VerificationStatus
-from education.services import explain, generator, intent, learning, quota
+from education.services import explain, generator, intent, learning, quota, textbooks
 from education.services.llm import Attachment, LLMError, get_llm
 
 log = logging.getLogger(__name__)
@@ -253,12 +253,13 @@ def reply(db: Session, user: m.User, text: str, project: m.Project | None) -> tu
         if plan:
             # 프로젝트에 올린 기출 중 같은 개념의 문제가 있으면 본보기로 쓴다
             exemplars = project_past_problems(db, user, project, plan.concept_id) if project else []
+            excerpt = textbooks.context_for(db, user, project, text) if project else ""
             try:
                 report = generator.generate_problems(
                     db, llm, concept_id=plan.concept_id, difficulty=plan.difficulty, count=plan.count, user=user,
                     question_type=project.question_type if project else "multiple_choice",
                     exemplars=exemplars, owner=user if exemplars else None,
-                    textbook=textbook_label(project) if project else None, request=text)
+                    textbook=textbook_label(project) if project else None, request=text, textbook_excerpt=excerpt or None)
             except (LLMError, ValueError) as e:
                 log.warning("AI 문제 생성 실패: %s", e)
                 report = None

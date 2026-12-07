@@ -6,6 +6,7 @@
     get_today_plan    학습 플래너의 오늘 할 일과 진행도 · AI 계획 검토 요약
     get_wrong_notes   아직 못 푼 오답 (개념 · 문제 앞부분)
     search_problems   요청과 비슷한 검증된 문제 검색 (RAG · pgvector)
+    search_textbook   학생이 올린 교재에서 관련 쪽 검색 (쪽 번호 근거)
     + 계산 도구       (ai/sympy_tools.py)
 
 데이터를 바꾸는 일(문제 만들기 · 시험 시작)은 에이전트가 직접 하지 않는다. 답과 함께 '다음에 보낼 요청'(suggestions)이나
@@ -32,7 +33,7 @@ from education.ai import models, rag
 from education.ai.sympy_tools import MATH_TOOLS
 from education.config import get_settings
 from education.db import models as m
-from education.services import intent, planner
+from education.services import intent, planner, textbooks
 from education.services.llm import LLMError, Usage
 
 MAX_STEPS = 12
@@ -158,6 +159,20 @@ def get_past_exams(runtime: ToolRuntime[Ctx], year: str = "") -> str:
 PAST_EXAM_LINES = 80  # 한 번에 넘기는 기출 문제 줄 수 (토큰 비용 상한)
 
 
+@tool
+def search_textbook(query: str, runtime: ToolRuntime[Ctx], k: int = 4) -> str:
+    """학생이 올린 교재에서 질문과 관련된 쪽을 찾는다 (쪽 번호와 내용). 개념 설명·공식 확인·'교재 몇 쪽에 있어?' 질문에 쓴다.
+    답에 교재 내용을 쓰면 'p.123' 처럼 쪽 번호를 함께 알려 주고, 교재 문장을 길게 그대로 옮기지 않는다."""
+    c = _ctx(runtime)
+    with c.lock:
+        c.used.append("search_textbook")
+        books = textbooks.ready_books(c.db, c.user, c.project) if c.project else textbooks.ready_books(c.db, c.user)
+        if not books:
+            return "올린 교재가 없거나 아직 읽는 중이에요."
+        hits = textbooks.search(c.db, c.user, books, query, k=max(1, min(k, 6)))
+        return textbooks.excerpts(hits, max_chars=1200, total=5000) or "교재에서 관련된 쪽을 찾지 못했어요."
+
+
 def _nearest_project(db: Session, user: m.User) -> m.Project | None:
     from education.services import learning
     today = learning.local_today(db)
@@ -166,7 +181,7 @@ def _nearest_project(db: Session, user: m.User) -> m.Project | None:
     return soon[0] if soon else (max(ps, key=lambda p: p.created_at) if ps else None)
 
 
-TOOLS = [get_study_status, get_today_plan, get_wrong_notes, get_past_exams, search_problems, *MATH_TOOLS]
+TOOLS = [get_study_status, get_today_plan, get_wrong_notes, get_past_exams, search_problems, search_textbook, *MATH_TOOLS]
 
 
 def enabled() -> bool:

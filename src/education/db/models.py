@@ -824,3 +824,60 @@ class ReviewItem(Base):
         CheckConstraint("status IN ('open', 'keep', 'fix', 'hide')", name="review_item_status"),
         Index("uq_review_items_open", "problem_id", unique=True, postgresql_where=text("status = 'open'")),
     )
+
+
+class Textbook(Base):
+    """프로젝트에 올린 교재 한 권 (전공서적 PDF 통째로, services/textbooks.py).
+
+    쪽마다 글자를 뽑아(스캔본은 AI 판독) textbook_pages 에 저장하고, 끝나면 원본 PDF 는 지운다 (서버 디스크 보호).
+    올린 사람에게만 보이고, 다른 사용자의 검색·생성에는 쓰지 않는다 (저작권)."""
+    __tablename__ = "textbooks"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    size_bytes: Mapped[int]
+    page_count: Mapped[int] = mapped_column(server_default="0")
+    pages_done: Mapped[int] = mapped_column(server_default="0")
+    ocr_pages: Mapped[int] = mapped_column(server_default="0")  # AI 로 판독한 (글자 층이 없는) 쪽 수
+    # uploaded → reading(쪽 읽는 중) → indexing(목차·검색 준비) → ready | failed
+    status: Mapped[str] = mapped_column(String(12), server_default="uploaded")
+    error: Mapped[str | None] = mapped_column(Text)
+    storage_path: Mapped[str | None] = mapped_column(Text)  # 처리 중인 원본 PDF (UPLOAD_DIR 기준). 끝나면 지우고 null
+    cover_path: Mapped[str | None] = mapped_column(Text)    # 첫 쪽 이미지 (webp)
+    # AI 가 앞쪽에서 읽은 서지 정보: {title, authors[], publisher, edition, year, isbn, subject, summary}
+    info: Mapped[dict | None] = mapped_column(JSONB)
+    toc: Mapped[list | None] = mapped_column(JSONB)  # [{title, page, level}] — page 는 PDF 쪽 (1부터)
+    rights_confirmed: Mapped[bool] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = created_at()
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # 처리 중 살아 있다는 표시 (멈추면 다른 서버가 이어받음)
+    ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (CheckConstraint("status IN ('uploaded', 'reading', 'indexing', 'ready', 'failed')", name="textbook_status"),)
+
+
+class TextbookPage(Base):
+    """교재 한 쪽의 글자 — 요약 노트·문제 생성·튜터가 근거로 찾아 쓴다 (임베딩은 쪽 단위)."""
+    __tablename__ = "textbook_pages"
+
+    textbook_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("textbooks.id", ondelete="CASCADE"), primary_key=True)
+    page_no: Mapped[int] = mapped_column(primary_key=True)  # PDF 쪽 (1부터)
+    text: Mapped[str] = mapped_column(Text)
+    method: Mapped[str] = mapped_column(String(8))  # text(글자 층) | ocr(AI 판독) | blank
+    label: Mapped[str | None] = mapped_column(String(16))  # 책에 인쇄된 쪽 번호 (있으면) — 화면의 'p.123'
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(1536))
+
+
+class TextbookNote(Base):
+    """프로젝트의 '기출 공식 요약 노트' — 올린 기출이 묻는 공식·개념을 교재 내용으로 정리한다 (쪽 번호 근거).
+    검증 에이전트를 통과한 것만 저장하고, 다시 만들면 덮어쓴다."""
+    __tablename__ = "textbook_notes"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), unique=True)
+    textbook_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("textbooks.id", ondelete="SET NULL"))
+    content: Mapped[dict] = mapped_column(JSONB)  # services/textbook_notes.py 의 SummaryNote
+    generation_meta: Mapped[dict | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = created_at()
