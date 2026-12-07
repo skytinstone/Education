@@ -17,8 +17,8 @@ from education.services.textbooks import BookInfo, InfoResult, OcrPage, OcrResul
 
 
 # ---------- 테스트용 PDF ----------
-def text_pdf(pages: list[str]) -> bytes:
-    """글자 층이 있는 아주 작은 PDF (쪽마다 여러 줄, 마지막 줄은 쪽 번호)."""
+def text_pdf(pages: list[str], outline: list[tuple[str, int]] | None = None) -> bytes:
+    """글자 층이 있는 아주 작은 PDF (쪽마다 여러 줄, 마지막 줄은 쪽 번호). outline: 책갈피 [(제목, 0부터 쪽)]"""
     objs = ["<< /Type /Catalog /Pages 2 0 R >>", None, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
     kids = []
     for body in pages:
@@ -30,6 +30,17 @@ def text_pdf(pages: list[str]) -> bytes:
                     "/Resources << /Font << /F1 3 0 R >> >> >>")
         kids.append(f"{len(objs)} 0 R")
     objs[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>"
+    if outline:  # 실제 교재 PDF 처럼 책갈피(Outlines)를 단다
+        root = len(objs) + 1
+        first = root + 1
+        items = []
+        for i, (title, page) in enumerate(outline):
+            me = first + i
+            links = (f" /Prev {me - 1} 0 R" if i else "") + (f" /Next {me + 1} 0 R" if i < len(outline) - 1 else "")
+            items.append(f"<< /Title ({title}) /Parent {root} 0 R /Dest [{kids[page]} /Fit]{links} >>")
+        objs.append(f"<< /Type /Outlines /First {first} 0 R /Last {first + len(outline) - 1} 0 R /Count {len(outline)} >>")
+        objs += items
+        objs[0] = f"<< /Type /Catalog /Pages 2 0 R /Outlines {root} 0 R >>"
     out, offsets = io.BytesIO(), []
     out.write(b"%PDF-1.4\n")
     for i, o in enumerate(objs, 1):
@@ -252,3 +263,28 @@ def test_ocr_falls_back_to_generate_model(client, auth, db, background_db, monke
     got = client.get(f"/api/projects/{pid}/textbooks", headers=auth).json()[0]
     assert got["status"] == "ready" and got["ocr_pages"] == 2
     assert {c[1] for c in llm.calls if c[0] == "OcrResult"} == {"gpt-6.1-sol"}
+
+
+def test_pdf_bookmarks_become_toc_and_control_chars_are_removed(client, auth, db, background_db):
+    """실제 교재(Halliday)처럼 책갈피가 있는 PDF — 예전에는 pypdfium2 5.x 책갈피 API 를 잘못 불러 '읽다가 멈췄어요' 로 실패했다."""
+    pid = make_project(client, auth)
+    pages = [p + "\n\x00\x07" for p in TEXT_PAGES]
+    upload(client, auth, pid, text_pdf(pages, outline=[("Chapter 9 Momentum", 0), ("Chapter 10 Rotation", 2)]))
+    got = client.get(f"/api/projects/{pid}/textbooks", headers=auth).json()[0]
+    assert got["status"] == "ready", got["error"]
+    assert got["toc"] == [{"title": "Chapter 9 Momentum", "page": 1, "level": 1}, {"title": "Chapter 10 Rotation", "page": 3, "level": 1}]
+    assert "\x00" not in textbooks.clean("a\x00b\x07c\r\nd") and textbooks.clean("a\x00b\r\nd") == "ab\nd"
+
+
+def test_failed_after_reading_resumes_from_indexing(client, auth, db, background_db, monkeypatch):
+    """쪽은 다 읽고 서지·목차 단계에서 멈춘 교재 — '이어서 읽기' 는 쪽을 다시 읽지 않고 그 단계부터."""
+    pid = make_project(client, auth)
+    real = textbooks._read_info
+    monkeypatch.setattr(textbooks, "_read_info", lambda db, book, llm: (_ for _ in ()).throw(RuntimeError("boom")))
+    book = upload(client, auth, pid, text_pdf(TEXT_PAGES)).json()
+    got = client.get(f"/api/projects/{pid}/textbooks", headers=auth).json()[0]
+    assert got["status"] == "failed" and got["pages_done"] == 3
+    monkeypatch.setattr(textbooks, "_read_info", real)
+    r = client.post(f"/api/textbooks/{book['id']}/retry", headers=auth)
+    assert r.status_code == 202 and r.json()["status"] == "indexing"
+    assert client.get(f"/api/projects/{pid}/textbooks", headers=auth).json()[0]["status"] == "ready"
