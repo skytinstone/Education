@@ -18,7 +18,7 @@ from education.harness import prompts
 from education.config import get_settings
 from education.db import models as m
 from education.schemas import ErrorType
-from education.services import learning
+from education.services import learning, textbooks
 from education.services.generator import CallLog, _concept_brief
 from education.services.llm import LLM, LLMError
 
@@ -137,6 +137,9 @@ def create_note(db: Session, llm: LLM, user: m.User, concept_id: str) -> NoteRes
     s = get_settings()
     context, ctx_summary = learner_context(db, user, concept_id)
     prompt = f"{_concept_brief(db, concept_id)}\n\n학습자 기록:\n{context}"
+    if excerpt := textbooks.context_for(db, user, None, concept.name, subject_prefix=concept_id, k=3, total=5000):
+        prompt += ("\n\n학생이 올린 교재의 관련 쪽 (용어·기호·공식 표기를 이 교재에 맞추고, 근거로 쓴 쪽을 summary 끝에 "
+                   "'교재 p.123 참고' 처럼 적는다. 교재 문장을 길게 옮기지 말 것):\n" + excerpt)
 
     calls: list[CallLog] = []
     draft = verdict = None

@@ -384,6 +384,7 @@
     else if (page === "library") renderLibrary(a ?? "concepts", b);
     else if (page === "settings") renderSettings(params);
     else if (page === "answer-key") renderAnswerKey(a);
+    else if (page === "summary") renderSummary(a);
     else if (page === "exam") renderExamPaper(a, params);
     else if (page === "exam-record") renderExamRecord(a);
     else if (page === "exam-chat") renderChatExam(a, params);
@@ -2676,6 +2677,7 @@
 
       ${api ? `
       <div class="ws-grid">
+        <section class="panel ws-col ws-book" aria-label="교재"><div id="ws-book">${skel(4)}</div></section>
         <section class="panel ws-col ws-files">
           <div class="ws-col-head"><h3>올린 문제</h3>
             <button class="icon-btn" data-ws-upload title="기출·교재 올리기" aria-label="기출 올리기"><i data-lucide="plus"></i></button></div>
@@ -3067,6 +3069,230 @@
     const ro = new ResizeObserver(() => { if (st.view === "erd" && here()) drawErdLines(); });
     ro.observe($("#ws-sheet"));
     load();
+    bindBooks(id, here);
+  }
+
+  // ================= 교재 (작업 공간 왼쪽 칸: 표지 → 정보 → 목차 → 요약 노트) =================
+  const BOOK_ACTIVE = ["uploaded", "reading", "indexing"];
+  const bookUploads = {}; // 프로젝트 id → { name, pct } (올리는 중인 파일 — 화면을 다시 그려도 유지)
+  function bindBooks(id, here) {
+    let books = [], timer = null, hasNote = false;
+    const host = () => $("#ws-book");
+
+    async function load() {
+      if (!here()) return;
+      try { [books, hasNote] = await Promise.all([Store.textbooks(id), Store.summaryNote(id).then(Boolean).catch(() => false)]); }
+      catch (e) { if (host()) host().innerHTML = `<p class="mini">${esc(e.message)}</p>`; return; }
+      if (!here()) return;
+      draw();
+      clearTimeout(timer);
+      if (books.some((b) => BOOK_ACTIVE.includes(b.status))) timer = setTimeout(load, 5000);
+    }
+
+    function statusHTML(b) {
+      if (b.status === "ready") return "";
+      if (b.status === "failed") return `<div class="tb-status bad"><i data-lucide="circle-alert"></i><span>${esc(b.error ?? "읽지 못했어요")}</span>
+        <button class="btn-ghost small" data-tb-retry="${b.id}"><i data-lucide="rotate-cw"></i>이어서 읽기</button></div>`;
+      const pct = b.status === "indexing" ? 100 : Math.round((b.pages_done / Math.max(1, b.page_count)) * 100);
+      const label = b.status === "uploaded" ? "읽을 준비 중" : b.status === "indexing" ? "목차·검색 준비 중"
+        : `AI가 읽는 중 · ${b.pages_done.toLocaleString()} / ${b.page_count.toLocaleString()}쪽`;
+      return `<div class="tb-status"><span><i data-lucide="loader" class="spin"></i>${label}</span>
+        <div class="tb-bar"><i style="width:${pct}%"></i></div>
+        <small>창을 닫아도 계속 읽어요. 다 읽으면 알림으로 알려 드려요</small></div>`;
+    }
+
+    function bookHTML(b) {
+      const info = b.info ?? {};
+      const title = info.title || b.filename.replace(/\.pdf$/i, "");
+      const meta = [info.publisher, info.edition, info.year].filter(Boolean).join(" · ");
+      const toc = (b.toc ?? []).filter((e) => e.level === 1);
+      const tocAll = b.toc ?? [];
+      return `
+        <article class="tb-card ${b.status}">
+          <div class="tb-cover">${b.has_cover ? `<img data-tb-cover="${b.id}" alt="${esc(title)} 표지" hidden />` : ""}<i data-lucide="book-open"></i></div>
+          <div class="tb-head">
+            <b class="tb-title" title="${esc(title)}">${esc(title)}</b>
+            ${info.authors?.length ? `<span class="tb-authors">${esc(info.authors.join(", "))}</span>` : ""}
+            ${meta ? `<span class="tb-meta">${esc(meta)}</span>` : ""}
+            <button class="icon-btn tb-more" data-tb-menu="${b.id}" aria-label="교재 메뉴"><i data-lucide="ellipsis-vertical"></i></button>
+          </div>
+          ${statusHTML(b)}
+          <dl class="tb-facts">
+            <div><dt>쪽수</dt><dd>${b.page_count.toLocaleString()}쪽</dd></div>
+            <div><dt>파일</dt><dd>${fmtSize(b.size_bytes)}</dd></div>
+            ${info.subject ? `<div><dt>분야</dt><dd>${esc(info.subject)}</dd></div>` : ""}
+            ${b.ocr_pages ? `<div><dt>AI 판독</dt><dd>${b.ocr_pages.toLocaleString()}쪽 (스캔)</dd></div>` : ""}
+          </dl>
+          ${info.summary ? `<p class="tb-summary">${esc(info.summary)}</p>` : ""}
+          ${tocAll.length ? `<details class="tb-toc"><summary><i data-lucide="list-tree"></i>목차 ${toc.length ? `${toc.length}장` : `${tocAll.length}개`}</summary>
+            <ol>${tocAll.map((e) => `<li class="l${e.level}"><span>${esc(e.title)}</span>${e.printed || e.page ? `<small>p.${esc(String(e.printed ?? e.page))}</small>` : ""}</li>`).join("")}</ol></details>` : ""}
+        </article>`;
+    }
+
+    function draw() {
+      const h = host();
+      if (!h) return;
+      const up = bookUploads[id];
+      const ready = books.some((b) => b.status === "ready");
+      h.innerHTML = `
+        <div class="ws-col-head"><div><h3>교재</h3><small>${books.length ? `${books.length}권 · 나에게만 보여요` : "전공서적 PDF 한 권"}</small></div>
+          ${books.length < 3 && !up ? '<button class="icon-btn" data-tb-upload title="교재 올리기" aria-label="교재 올리기"><i data-lucide="plus"></i></button>' : ""}</div>
+        ${up ? `<div class="tb-status uploading"><span><i data-lucide="upload-cloud"></i>${esc(up.name)}</span>
+          <div class="tb-bar"><i style="width:${Math.round(up.pct * 100)}%"></i></div><small>올리는 중 ${Math.round(up.pct * 100)}% · 탭을 닫으면 멈춰요</small></div>` : ""}
+        ${books.map(bookHTML).join("")}
+        ${!books.length && !up ? `<div class="ws-empty tb-empty"><i data-lucide="book-up"></i><b>교재를 올려 보세요</b>
+          <span>책 한 권을 통째로 읽어 기출 공식 요약 노트를 만들고, 문제 만들기·질문에 쪽 번호와 함께 써요</span>
+          <button class="btn-primary" data-tb-upload><i data-lucide="upload"></i>교재 PDF 올리기</button>
+          <small>PDF · 500MB · 2,000쪽까지 · 스캔본도 AI가 읽어요</small></div>` : ""}
+        ${books.length ? `<div class="tb-actions">
+          <a class="btn-primary ${ready ? "" : "disabled"}" ${ready ? `href="#/summary/${id}"` : 'aria-disabled="true"'}><i data-lucide="notebook-pen"></i>${hasNote ? "기출 공식 요약 노트" : "요약 노트 만들기"}</a>
+          <p class="mini">${ready ? "올린 기출이 묻는 공식·개념을 교재 쪽 번호와 함께 정리해요. 문제 만들기·튜터도 이 교재를 근거로 써요" : "교재를 다 읽으면 요약 노트를 만들 수 있어요"}</p>
+        </div>` : ""}`;
+      icons();
+      $$("[data-tb-cover]", h).forEach((img) => Store.textbookCover(img.dataset.tbCover).then((url) => {
+        img.src = url; img.hidden = false; img.closest(".tb-cover")?.classList.add("has-img");
+      }).catch(() => {}));
+    }
+
+    function uploadSheet() {
+      let file = null;
+      openSheet({
+        title: "교재 올리기",
+        body: `<p class="modal-text">전공서적 PDF 한 권을 올리면 AI가 쪽마다 읽어 둬요. 스캔본(글자를 고를 수 없는 PDF)도 AI가 읽어요.
+            다 읽으면 원본 파일은 지우고, 읽은 글자와 표지만 남겨요.</p>
+          <label class="dropzone" data-drop>
+            <input type="file" accept=".pdf,application/pdf" hidden />
+            <i data-lucide="book-up"></i><b>교재 PDF를 끌어다 놓거나 눌러서 고르세요</b>
+            <span>PDF 한 개 · 500MB · 2,000쪽까지 (600쪽 스캔본은 20~40분 걸려요)</span>
+          </label>
+          <ul class="file-list" data-files></ul>
+          <label class="check rights"><input type="checkbox" data-rights /> 본인이 학습용으로 쓸 수 있는 교재예요 <small>(올린 교재와 그것으로 만든 노트·문제는 나에게만 보여요)</small></label>`,
+        footer: `<div class="modal-foot"><button type="button" class="btn-ghost" data-close>취소</button><button type="submit" class="btn-primary" data-up disabled>올리기</button></div>`,
+        onMount(f) {
+          const zone = $("[data-drop]", f), input = $("input[type=file]", zone);
+          const pick = (list) => {
+            const x = list?.[0];
+            if (!x) return;
+            if (x.type !== "application/pdf" && !/\.pdf$/i.test(x.name)) return toast("교재는 PDF 파일만 올릴 수 있어요");
+            if (x.size > 500 * 1048576) return toast(`${x.name}: 500MB를 넘어요. PDF 용량 줄이기 후 올려 주세요`);
+            file = x;
+            $("[data-files]", f).innerHTML = `<li><i data-lucide="file-text"></i><span>${esc(x.name)}</span><small>${fmtSize(x.size)}</small></li>`;
+            $("[data-up]", f).disabled = false;
+            icons();
+          };
+          input.addEventListener("change", () => { pick(input.files); input.value = ""; });
+          zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("over"); });
+          zone.addEventListener("dragleave", () => zone.classList.remove("over"));
+          zone.addEventListener("drop", (e) => { e.preventDefault(); zone.classList.remove("over"); pick(e.dataTransfer.files); });
+        },
+        onSubmit(f) {
+          if (!$("[data-rights]", f).checked) { toast("학습용으로 쓸 수 있는 교재인지 확인해 주세요"); return false; }
+          if (!file) return false;
+          bookUploads[id] = { name: file.name, pct: 0 };
+          draw();
+          Store.uploadTextbook(id, file, (pct) => {
+            bookUploads[id] = { name: file.name, pct };
+            const bar = $("#ws-book .uploading");
+            if (bar) { $(".tb-bar i", bar).style.width = `${Math.round(pct * 100)}%`; $("small", bar).textContent = `올리는 중 ${Math.round(pct * 100)}% · 탭을 닫으면 멈춰요`; }
+          }).then(() => toast("교재를 올렸어요. 이제 AI가 쪽마다 읽어요"))
+            .catch((err) => toast(err.message))
+            .finally(() => { delete bookUploads[id]; load(); });
+          return true;
+        },
+      });
+    }
+
+    $("#ws-book")?.closest(".ws-book").addEventListener("click", async (e) => {
+      const el = (s) => e.target.closest(s);
+      let x;
+      if (el("[data-tb-upload]")) return uploadSheet();
+      if ((x = el("[data-tb-retry]"))) {
+        x.disabled = true;
+        try { await Store.retryTextbook(x.dataset.tbRetry); toast("남은 쪽부터 이어서 읽어요"); } catch (err) { toast(err.message); }
+        return load();
+      }
+      if ((x = el("[data-tb-menu]"))) {
+        e.stopPropagation();
+        const b = books.find((y) => y.id === x.dataset.tbMenu);
+        return openMenu(x, [
+          { label: b.info?.title || b.filename, header: true },
+          b.status === "ready" && { icon: "notebook-pen", label: "기출 공식 요약 노트", run: () => go(`/summary/${id}`) },
+          { icon: "trash-2", label: "교재 삭제", danger: true, run: () => confirmModal({
+            title: "교재를 삭제할까요?", text: "읽어 둔 쪽 글자와 표지가 삭제돼요. 이미 만든 요약 노트와 문제는 남아요.",
+            run: async () => { try { await Store.deleteTextbook(b.id); toast("삭제했어요"); } catch (err) { toast(err.message); } load(); } }) },
+        ].filter(Boolean));
+      }
+    });
+    load();
+  }
+
+  // ================= 기출 공식 요약 노트 (교재 + 올린 기출) =================
+  async function renderSummary(projectId) {
+    const p = Store.project(projectId);
+    if (!p) return go("/");
+    const here = () => route().parts[0] === "summary" && route().parts[1] === projectId;
+    view.innerHTML = `<section class="sn-page">${skel(6)}</section>`;
+    let note = null, books = [];
+    try { [note, books] = await Promise.all([Store.summaryNote(projectId), Store.textbooks(projectId)]); }
+    catch (e) { if (here()) view.innerHTML = `<section class="sn-page"><p class="mini">${esc(e.message)}</p></section>`; return; }
+    if (!here()) return;
+    const ready = books.filter((b) => b.status === "ready");
+    const bookName = ready.map((b) => b.info?.title || b.filename).join(", ");
+    const c = note?.content;
+    view.innerHTML = `
+      <section class="sn-page">
+        <a class="ak-back" href="#/project/${projectId}"><i data-lucide="arrow-left"></i>${esc(p.name)}</a>
+        <header class="sn-head">
+          <div>
+            <span class="sn-kicker"><i data-lucide="notebook-pen"></i>기출 공식 요약 노트</span>
+            <h1>${esc(c?.title ?? p.name)}</h1>
+            <p>${bookName ? `교재 <b>${esc(bookName)}</b>` : "다 읽은 교재가 아직 없어요"}${note ? ` · ${relTime(Date.parse(note.created_at))} 만듦` : ""}</p>
+          </div>
+          <div class="sn-actions">
+            ${note ? '<button class="btn-ghost" data-sn-print><i data-lucide="printer"></i>인쇄</button>' : ""}
+            <button class="btn-primary" data-sn-make ${ready.length ? "" : "disabled"}><i data-lucide="${note ? "refresh-cw" : "sparkles"}"></i>${note ? "다시 만들기" : "요약 노트 만들기"}</button>
+          </div>
+        </header>
+        ${!c ? `<div class="ws-empty sn-empty"><i data-lucide="notebook-pen"></i><b>${ready.length ? "아직 만든 요약 노트가 없어요" : "교재를 먼저 올려 주세요"}</b>
+          <span>${ready.length ? "올린 기출이 묻는 개념을 자주 나온 순서로 골라, 교재에서 공식·조건·쪽 번호를 찾아 정리해요. 다른 AI가 공식과 쪽 번호를 한 번 더 검증해요 (1~2분)"
+            : "프로젝트 화면 왼쪽 '교재' 칸에서 PDF를 올리고, 다 읽으면 만들 수 있어요"}</span></div>` : `
+        <p class="sn-overview" data-math>${esc(c.overview)}</p>
+        ${c.must_memorize?.length ? `<section class="sn-box sn-memo"><h2><i data-lucide="brain"></i>시험 전에 꼭 외울 것</h2>
+          <ul>${c.must_memorize.map((x) => `<li data-math>${esc(x)}</li>`).join("")}</ul></section>` : ""}
+        ${c.sections.map((s, i) => `
+          <section class="sn-sec">
+            <h2><span>${i + 1}</span>${esc(s.title)}${s.pages?.length ? `<small>${s.pages.map(esc).join(" · ")}</small>` : ""}</h2>
+            <p data-math>${esc(s.summary)}</p>
+            ${s.formulas?.length ? `<div class="sn-formulas">${s.formulas.map((f) => `
+              <div class="sn-f">
+                <div class="sn-f-top"><b>${esc(f.name)}</b>${f.page ? `<small>교재 ${esc(f.page)}</small>` : ""}</div>
+                <div class="sn-f-eq" data-math>${esc(f.latex)}</div>
+                <p data-math>${esc(f.meaning)}</p>
+                ${f.conditions ? `<p class="sn-cond" data-math><i data-lucide="info"></i>${esc(f.conditions)}</p>` : ""}
+              </div>`).join("")}</div>` : ""}
+            ${s.key_points?.length ? `<ul class="sn-points">${s.key_points.map((x) => `<li data-math>${esc(x)}</li>`).join("")}</ul>` : ""}
+            ${s.exam_links?.length ? `<div class="sn-links"><span><i data-lucide="file-text"></i>기출에서</span>${s.exam_links.map((x) => `<p data-math>${esc(x)}</p>`).join("")}</div>` : ""}
+          </section>`).join("")}
+        ${c.pitfalls?.length ? `<section class="sn-box sn-pit"><h2><i data-lucide="triangle-alert"></i>실수하기 쉬운 점</h2>
+          <ul>${c.pitfalls.map((x) => `<li data-math>${esc(x)}</li>`).join("")}</ul></section>` : ""}
+        <p class="mini sn-foot">교재 쪽 번호는 책에 인쇄된 번호예요. AI가 만든 노트라 시험 전 교재와 한 번 맞춰 보세요.</p>`}
+      </section>`;
+    icons();
+    view.onclick = async (e) => {
+      if (e.target.closest("[data-sn-print]")) return window.print();
+      const btn = e.target.closest("[data-sn-make]");
+      if (!btn) return;
+      btn.disabled = true;
+      try {
+        await withAIProgress({
+          title: "기출 공식 요약 노트를 만드는 중",
+          steps: ["기출이 묻는 개념 모으기", "교재에서 관련 쪽 찾기", "요약 노트 쓰기", "다른 AI가 공식·쪽 번호 검증"], expectMs: 80000,
+          run: () => Store.makeSummaryNote(projectId),
+        });
+        toast("요약 노트를 만들었어요");
+        if (here()) renderSummary(projectId);
+      } catch (err) { toast(err.message); btn.disabled = false; }
+    };
   }
 
   // ================= 시험지 (올린 문제로 실제 시험지 형태) =================
@@ -6972,7 +7198,7 @@
     return `
       ${kinds ? `<div class="chips mat-kind">
         <label><input type="radio" name="mat-kind" value="past_exam" checked /><span>기출·시험지</span></label>
-        <label><input type="radio" name="mat-kind" value="textbook" /><span>교재 페이지</span></label>
+        <label><input type="radio" name="mat-kind" value="textbook" /><span>교재 몇 쪽</span></label>
       </div>` : ""}
       <label class="dropzone" data-drop>
         <input type="file" accept=".pdf,image/png,image/jpeg,image/webp" ${multiple ? "multiple" : ""} hidden />

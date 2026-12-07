@@ -8,6 +8,7 @@
 """
 
 import os
+from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,7 +19,7 @@ from sqlalchemy import text
 from education.api.deps import DB
 from education.api.routers import (admin, auth, billing, books, courses, exams, feedback, interviews, learning, notifications, notion,
                                      planner, projects,
-                                     sessions, sync, visits)
+                                     sessions, sync, textbooks, visits)
 from education.config import ROOT, get_settings
 
 # 오류 추적 (Sentry) — .env 에 SENTRY_DSN 이 있을 때만. 개인정보(요청 본문·쿠키 등)는 보내지 않는다
@@ -28,7 +29,17 @@ if get_settings().sentry_dsn:
     sentry_sdk.init(dsn=get_settings().sentry_dsn, environment=get_settings().sentry_environment,
                     send_default_pii=False, traces_sample_rate=0.0)
 
-app = FastAPI(title="Eureka API", version="0.1.0", description="Horcrux Technologies · Eureka — 시험 준비 AI 학습 에이전트")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # 배포·재시작으로 멈춘 교재 처리를 이어받는다 (services/textbooks.py, 테스트에서는 켜지 않음)
+    from education.db.session import SessionLocal
+    from education.services import textbooks as textbook_service
+    textbook_service.start_watchdog(SessionLocal)
+    yield
+
+
+app = FastAPI(title="Eureka API", version="0.1.0", description="Horcrux Technologies · Eureka — 시험 준비 AI 학습 에이전트",
+              lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware, allow_origins=get_settings().cors_origins, allow_credentials=False,
     allow_methods=["*"], allow_headers=["Authorization", "Content-Type"],
@@ -56,7 +67,7 @@ async def security_headers(request: Request, call_next):
 api = APIRouter(prefix="/api")
 for r in (auth.router, projects.router, projects.material_router, sessions.router, learning.router, sync.router,
           feedback.router, feedback.admin, admin.router, notifications.router, courses.router, books.router,
-          visits.router, exams.router, interviews.router, notion.router, billing.router, planner.router):
+          visits.router, exams.router, interviews.router, notion.router, billing.router, planner.router, textbooks.router):
     api.include_router(r)
 
 

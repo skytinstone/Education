@@ -501,12 +501,14 @@ def generate_problems(db: Session, llm: LLM, *, concept_id: str, difficulty: int
                       user: m.User | None = None, question_type: str = "multiple_choice",
                       exemplars: list[m.Problem] | None = None, owner: m.User | None = None,
                       textbook: str | None = None, formats: list[str] | None = None,
-                      choice_count: int | None = None, request: str | None = None) -> GenerationReport:
+                      choice_count: int | None = None, request: str | None = None,
+                      textbook_excerpt: str | None = None) -> GenerationReport:
     """question_type: multiple_choice · short_answer · mixed(번갈아).
     exemplars: 본보기로 삼을 기출 문제. owner: 만든 문제를 그 사용자만 보게 할 때 (기출 기반 문제).
     textbook: 학생이 공부하는 교재 — 그 교재의 단원 구성·문제 유형·난이도 결을 따르게 한다 (문제를 베끼지는 않음).
     formats·choice_count: 코스 대신 쓸 문제 형식·보기 개수 (기출 기반 문제는 올린 기출을 따른다 — past_format).
-    request: 학생이 실제로 한 요청 — RAG 로 본보기를 고를 때 검색어로 쓴다 (없으면 개념 이름·난이도)."""
+    request: 학생이 실제로 한 요청 — RAG 로 본보기를 고를 때 검색어로 쓴다 (없으면 개념 이름·난이도).
+    textbook_excerpt: 학생이 올린 교재에서 찾은 관련 쪽 (services/textbooks.context_for) — 용어·기호·범위를 그 교재에 맞춘다."""
     concept = db.get(m.Concept, concept_id)
     if concept is None or concept.level != "concept":
         raise ValueError(f"개념이 아님: {concept_id}")
@@ -527,6 +529,8 @@ def generate_problems(db: Session, llm: LLM, *, concept_id: str, difficulty: int
     prompt = (f"{_concept_brief(db, concept_id)}\n난이도: {difficulty} ({DIFFICULTY_GUIDE[difficulty]})\n"
               + (f"\n학생이 공부하는 교재: {textbook} — 이 교재의 단원 구성·자주 나오는 문제 유형·난이도의 결을 따르되, "
                  "교재에 실린 문제를 그대로 옮기지 말고 새로 만든다" if textbook else "")
+              + ("\n\n학생이 올린 교재의 관련 쪽 (용어·기호·공식 표기와 범위를 이 교재에 맞춘다. 교재의 예제·문제를 그대로 옮기지 말 것):\n"
+                 + textbook_excerpt if textbook_excerpt else "")
               + ("\n이미 있는 문제 (겹치지 않게):\n" + "\n".join(f"- {r[:120]}" for r in recent) if recent else "")
               + ("\n\n참고할 기출 문제 (이 결을 따르되 베끼지 말 것 · 수준과 표기는 코스보다 기출을 따른다):\n\n"
                  + "\n\n---\n\n".join(_exemplar_text(e) for e in exemplars[:3]) if exemplars else "")

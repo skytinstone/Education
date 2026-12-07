@@ -188,6 +188,7 @@ const Store = (() => {
   const QUOTE_ONLY_TEXT = "이 부분을 더 자세히 설명해 줘"; // 서버(dto.QUOTE_ONLY_TEXT)와 같게
   let drivePromise = null;
   const fileUrls = new Map(); // 첨부 id → blob URL (인증 헤더가 필요해 <img src> 로 바로 못 불러온다)
+  const coverUrls = new Map(); // 교재 id → 표지 blob URL 약속
   const PROJECT_KEYS = { name: "name", subjectId: "subject_id", unitIds: "unit_ids", goal: "goal", textbook: "textbook", textbookIsbn: "textbook_isbn", examDate: "exam_date", questionType: "question_type", pinned: "pinned" };
   const snake = (patch) => Object.fromEntries(Object.entries(patch).filter(([k]) => PROJECT_KEYS[k]).map(([k, v]) => [PROJECT_KEYS[k], v]));
 
@@ -748,6 +749,42 @@ const Store = (() => {
     // 정답지에서 고른 부분(인용)에 대해 묻기 → { line, explanation }
     askAnswerKey: (id, body) => (local ? Promise.reject(new Error("서버에 연결했을 때 쓸 수 있어요"))
       : api(`/materials/${id}/ask`, { method: "POST", body })),
+    // ---------- 교재 한 권 (쪽마다 읽어 요약 노트·문제 생성·튜터의 근거로) ----------
+    textbooks: (projectId) => api(`/projects/${projectId}/textbooks`),
+    // 큰 파일이라 올리는 진행률(0~1)을 onProgress 로 알린다 (fetch 는 업로드 진행률을 주지 않아 XHR)
+    uploadTextbook(projectId, file, onProgress) {
+      return new Promise((resolve, reject) => {
+        const form = new FormData();
+        form.append("file", file);
+        form.append("rights_confirmed", "true");
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", `/api/projects/${projectId}/textbooks`);
+        xhr.setRequestHeader("Authorization", `Bearer ${TOKEN}`);
+        xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(e.loaded / e.total); };
+        xhr.onload = () => {
+          let data = {};
+          try { data = JSON.parse(xhr.responseText || "{}"); } catch { /* 무시 */ }
+          if (xhr.status >= 200 && xhr.status < 300) return resolve(data);
+          const d = data.detail;
+          reject(new Error(typeof d === "string" ? d : xhr.status === 413 ? "파일이 너무 커요" : "올리지 못했어요. 잠시 후 다시 시도해 주세요"));
+        };
+        xhr.onerror = () => reject(new Error("네트워크가 끊겨 올리지 못했어요. 다시 시도해 주세요"));
+        xhr.send(form);
+      });
+    },
+    retryTextbook: (id) => api(`/textbooks/${id}/retry`, { method: "POST" }),
+    deleteTextbook: (id) => api(`/textbooks/${id}`, { method: "DELETE" }),
+    // 표지 이미지 (로그인 헤더가 필요해 blob URL 로) — 한 번 받으면 기억해 둔다
+    textbookCover(id) {
+      if (!coverUrls.has(id)) {
+        coverUrls.set(id, fetch(`/api/textbooks/${id}/cover`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+          .then((r) => (r.ok ? r.blob() : Promise.reject(new Error("표지 없음")))).then((b) => URL.createObjectURL(b))
+          .catch((e) => { coverUrls.delete(id); throw e; }));
+      }
+      return coverUrls.get(id);
+    },
+    summaryNote: (projectId) => api(`/projects/${projectId}/summary-note`),
+    makeSummaryNote: (projectId) => api(`/projects/${projectId}/summary-note`, { method: "POST" }),
     async generateFromPast(projectId, { level, count }) {
       const s = toSession(await api(`/projects/${projectId}/generate`, { method: "POST", body: { level, count } }));
       state.sessions.push(s);

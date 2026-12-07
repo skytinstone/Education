@@ -9,7 +9,8 @@ cd "$(dirname "$0")/.."
 STAMP=$(date +%Y%m%d-%H%M)
 mkdir -p backups
 docker compose -f docker-compose.prod.yml exec -T db pg_dump -U eureka -d eureka --format=custom > "backups/db-$STAMP.dump"
-tar -czf "backups/uploads-$STAMP.tar.gz" -C data uploads
+# 처리 중인 교재 원본 PDF(수백 MB)는 빼고 묶는다 — 다 읽으면 서버가 지우고, 쪽 글자는 DB 덤프에 들어 있다
+tar --exclude='uploads/*/textbooks/*.pdf' -czf "backups/uploads-$STAMP.tar.gz" -C data uploads
 find backups -name 'db-*.dump' -mtime +14 -delete
 find backups -name 'uploads-*.tar.gz' -mtime +14 -delete
 echo "$STAMP 백업 완료: $(du -h "backups/db-$STAMP.dump" | cut -f1) DB, $(du -h "backups/uploads-$STAMP.tar.gz" | cut -f1) 업로드"
