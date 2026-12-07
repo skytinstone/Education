@@ -19,11 +19,13 @@ from education.config import get_settings
 
 T = TypeVar("T", bound=BaseModel)
 
-# 100만 토큰당 (입력, 출력) USD — https://developers.openai.com/api/docs/models (2026-10 확인)
+# 100만 토큰당 (입력, 출력) USD — https://developers.openai.com/api/docs/pricing (2026-10 확인, gpt-6.2-sol 2026-12 추가)
+# 여기 없는 모델은 비용이 None 으로 남아 AI 사용량·하루 한도에 잡히지 않는다 — 모델을 바꾸면 꼭 함께 추가할 것
 # 추론 토큰은 출력 요금으로 청구된다. 캐시된 입력 할인은 반영하지 않아 실제보다 약간 높게 잡힌다.
 PRICES: dict[str, tuple[float, float]] = {
     "gpt-6-astra": (10.0, 50.0),
-    "gpt-6.1-sol": (2.0, 10.0),
+    "gpt-6.2-sol": (2.0, 10.0),
+    "gpt-6.1-sol": (2.0, 10.0),  # 지난 기록·되돌릴 때
     "gpt-6-luna": (0.10, 0.50),
     "text-embedding-3-small": (0.02, 0.0),  # 임베딩 (RAG) — 입력 토큰만
     "text-embedding-3-large": (0.13, 0.0),

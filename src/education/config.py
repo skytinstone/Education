@@ -32,8 +32,9 @@ class Settings(BaseSettings):
     # AI (OpenAI) — 키가 없으면 대화 답변은 문제 은행에서 고른다
     # 모델 목록: https://developers.openai.com/api/docs/models
     openai_api_key: str | None = None
-    openai_model_generate: str = "gpt-6.1-sol"
-    openai_model_verify: str = "gpt-6.1-sol"
+    # 2026-12: gpt-6.1-sol → gpt-6.2-sol (같은 값 $2/$10, GPT-5·o3 종료의 공식 대체 모델). 되돌리려면 .env 에 OPENAI_MODEL_*=gpt-6.1-sol
+    openai_model_generate: str = "gpt-6.2-sol"
+    openai_model_verify: str = "gpt-6.2-sol"
     # 추론 강도: high 는 문제 하나에 1분 넘게 걸려 medium 이 기본 (틀린 문제는 독립 재풀이 검산이 거른다).
     # 더 깊게 풀게 하려면 .env 에 OPENAI_EFFORT_GENERATE=high / OPENAI_EFFORT_VERIFY=high
     # 대화 의도 판단·현황 보고·짧은 답 (services/intent.py) — 메시지마다 부르므로 가볍고 빠른 모델
@@ -41,7 +42,7 @@ class Settings(BaseSettings):
     openai_model_ocr: str = "gpt-6-luna"  # 스캔 교재 쪽 판독 (services/textbooks.py) — 쪽 수가 많아 싼 모델
     openai_effort_route: str = "low"
     # 대화 에이전트(현황 · 상담 · 기출 분석 · 일반 질문에 답하는 학습 코치) — 답의 질이 중요해서 생성과 같은 모델
-    openai_model_chat: str = "gpt-6.1-sol"
+    openai_model_chat: str = "gpt-6.2-sol"
     openai_effort_chat: str = "low"
     openai_effort_generate: str = "medium"
     openai_effort_verify: str = "medium"
