@@ -42,6 +42,7 @@ def models() -> dict[str, str]:
             "verify": f"{s.openai_model_verify}/{s.openai_effort_verify}",
             "route": f"{s.openai_model_route}/{s.openai_effort_route}",
             "chat": f"{s.openai_model_chat}/{s.openai_effort_chat}",
+            "search": f"{s.openai_model_search}/{s.openai_effort_search}" if s.ai_web_search else "off",
             "embedding": s.embedding_model,
             "self_correct": str(s.ai_self_correct), "tool_check": str(s.ai_tool_check)}
 

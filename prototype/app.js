@@ -1447,7 +1447,8 @@
   const TYPE_LABEL = { short_answer: "단답형", text: "주관식", numeric: "수치형", essay: "서술형" };
   const conceptLabel = (p) => {
     const c = concept(p.conceptIds?.[0]);
-    return c ? `${subjectOf(c.id)?.name ?? ""} · ${c.name}` : DOMAIN_NAME[p.domain] ?? "";
+    // 개념 없이 만든 문제(일반 대화의 자유 주제)는 AI 가 읽은 주제 이름으로
+    return c ? `${subjectOf(c.id)?.name ?? ""} · ${c.name}` : p.topic || (DOMAIN_NAME[p.domain] ?? "");
   };
 
   // ================= AI 학습 플래너 =================
@@ -2499,6 +2500,14 @@
   let editingAt = null;               // 고치는 중인 질문 { sid, index }
   let chatQuote = null;               // 답글: 입력창에 붙인 인용 { sid, text }
   let draft = { sid: null, text: "" }; // 대화 입력창에 쓰던 글 (답이 도착해 다시 그려도 남긴다)    // 다음에 그릴 때 마지막 답변을 타이핑 효과로 보여 줄 대화 id
+  // 답을 만들며 참고한 웹 자료 (일반 대화의 웹 검색) — 새 탭으로 연다
+  const hostOf = (u) => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.hostname.replace(/^www\./, "") : ""; } catch { return ""; } };
+  function sourcesHTML(list) {
+    const items = (list ?? []).filter((x) => hostOf(x.url));
+    if (!items.length) return "";
+    return `<details class="msg-sources"><summary><i data-lucide="globe"></i>참고한 자료 ${items.length}개</summary><ol>${items.map((x) =>
+      `<li><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title || hostOf(x.url))}</a>${x.title && x.title !== hostOf(x.url) ? `<small>${esc(hostOf(x.url))}</small>` : ""}</li>`).join("")}</ol></details>`;
+  }
   function renderChat(id, { keepScroll = false } = {}) {
     if (voice && !document.body.contains(voice.btn)) voice.stop();
     if (voice?.btn.closest("#chat-form")) voice.stop(); // 입력창을 새로 그리기 전에 듣기를 멈춘다
@@ -2527,6 +2536,7 @@
             </div></div>`)
       : `<div class="msg ai ${m.intent === "stopped" ? "stopped" : ""}">${AI_AVATAR}<div class="ai-body"><p class="ai-text" ${TEXT_INTENTS.has(m.intent) ? "data-math" : ""}>${esc(m.text)}</p>
           ${m.explanation ? explanationHTML(m.explanation, `${s.id}-${mi}`) : ""}
+          ${sourcesHTML(m.sources)}
           ${problemSetHTML(s, mi, m.problemIds ?? [])}
           ${m.action?.type === "exam" ? `<button type="button" class="btn-ghost exam-open" data-open-exam="${mi}"><i data-lucide="panel-right-open"></i>시험 화면 열기</button>` : ""}
           ${mi === lastAi && m.suggestions?.length ? `<div class="suggest">${m.suggestions.map((t) =>
@@ -5855,7 +5865,7 @@
         if (!p) return [];
         const c = concept(p.conceptIds?.[0]);
         const why = ERROR_TYPES[w.errorType] && w.errorType !== "unknown" ? ERROR_TYPES[w.errorType] : "";
-        return [`## ${i + 1}. ${c?.name ?? DOMAIN_NAME[p.domain] ?? "문제"}${w.resolvedAt ? " · 극복 ✅" : ""}`, "",
+        return [`## ${i + 1}. ${c?.name ?? p.topic ?? DOMAIN_NAME[p.domain] ?? "문제"}${w.resolvedAt ? " · 극복 ✅" : ""}`, "",
           p.stem, "",
           ...(p.choices ? [...p.choices.map((ch, n) => `${n + 1}. ${ch}${String(n + 1) === w.answer ? " ← 내 답" : ""}`), ""] : [`내 답: **${w.answer || "–"}**`, ""]),
           ...(why ? [`틀린 이유: ${why}`, ""] : []),
@@ -6179,7 +6189,7 @@
     notionDoc = () => ({ kind: "notes", title: `오답노트 ${new Date().toLocaleDateString("ko-KR")}`, md: mdNotes(list) });
     $("#note-list").innerHTML = list.length ? list.map((w, i) => {
       const p = Store.problem(w.problemId);
-      const c = concept(p.conceptIds[0]) ?? { id: "", name: DOMAIN_NAME[p.domain] };
+      const c = concept(p.conceptIds[0]) ?? { id: "", name: p.topic || DOMAIN_NAME[p.domain] };
       const st = reviewStage(w);
       return `
         <article class="nx-row note ${w.resolvedAt ? "resolved" : ""}" data-note-row="${w.id}" style="--c:${COLOR[p.domain]}">
@@ -6310,7 +6320,7 @@
       const last = r.i === notes.length - 1;
       main = `<section class="nx-rv-main">
         <div class="nx-rv-meta">
-          <span class="nx-ctag" style="--c:${COLOR[p.domain]}"><span class="sw"></span>${esc(subjectOf(c?.id ?? "")?.name ?? DOMAIN_NAME[p.domain])}${c ? ` · ${esc(c.name)}` : ""}</span>
+          <span class="nx-ctag" style="--c:${COLOR[p.domain]}"><span class="sw"></span>${esc(subjectOf(c?.id ?? "")?.name ?? (p.topic || DOMAIN_NAME[p.domain]))}${c ? ` · ${esc(c.name)}` : ""}</span>
           <span class="nx-meta">틀린 지 ${reviewStage(w).age}일 · 난이도 ${p.difficulty}</span>
           <span class="nx-rv-nav"><button type="button" class="nx-btn sm" data-rv-prev ${r.i ? "" : "disabled"}><i data-lucide="chevron-left"></i>이전</button>
             <button type="button" class="nx-btn sm" data-rv-next>${last ? "끝내기" : "다음"}<i data-lucide="chevron-right"></i></button></span>
@@ -8417,7 +8427,7 @@
           .map((p) => ({ icon: "folder", t: p.name, go: `/project/${p.id}`, sub: ddayLabel(daysLeft(p.examDate)) }))]);
         groups.push(["대화", Store.state.sessions.filter((s) => has(s.title) || s.messages.some((m) => has(m.text)))
           .map((s) => ({ icon: "message-circle", t: s.title, go: `/chat/${s.id}`, sub: relTime(s.updatedAt) }))]);
-        groups.push(["오답", Store.state.wrongNotes.filter((w) => has(Store.problem(w.problemId).stem) || has(concept(Store.problem(w.problemId).conceptIds[0]).name))
+        groups.push(["오답", Store.state.wrongNotes.filter((w) => has(Store.problem(w.problemId).stem) || has(concept(Store.problem(w.problemId).conceptIds[0])?.name ?? Store.problem(w.problemId).topic ?? ""))
           .map((w) => ({ icon: "circle-x", t: plainMath(Store.problem(w.problemId).stem), go: "/notes", sub: w.resolvedAt ? "극복" : "안 품" }))]);
         groups.push(["개념", CONCEPTS.filter((c) => c.level === "concept" && has(c.name)).slice(0, 8)
           .map((c) => ({ icon: "book-open", t: c.name, go: `/library/concept/${c.id}`, sub: subjectOf(c.id)?.name ?? "" }))]);

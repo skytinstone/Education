@@ -163,7 +163,7 @@ const Store = (() => {
   const toProblem = (p) => ({
     id: p.id, domain: p.domain, conceptIds: p.concept_ids ?? p.conceptIds, difficulty: p.difficulty,
     problemType: p.problem_type ?? p.problemType, stem: p.stem, choices: p.choices, source: p.source,
-    answer: p.answer ?? null, solution: p.solution ?? null, unit: p.unit ?? null,
+    answer: p.answer ?? null, solution: p.solution ?? null, unit: p.unit ?? null, topic: p.topic ?? null,
   });
   function mergeProblem(raw) {
     const p = toProblem(raw);
@@ -183,7 +183,7 @@ const Store = (() => {
   }
   const toFile = (f) => ({ id: f.id, name: f.filename, mime: f.content_type, size: f.size_bytes });
   const toMessage = (msg) => ({ id: msg.id, role: msg.role, text: msg.text, quote: msg.quote ?? null, problemIds: msg.problems.map((p) => p.id), explanation: msg.explanation ?? null,
-    intent: msg.intent ?? null, suggestions: msg.suggestions ?? [], action: msg.action ?? null, files: (msg.attachments ?? []).map(toFile), at: Date.parse(msg.created_at) });
+    intent: msg.intent ?? null, suggestions: msg.suggestions ?? [], action: msg.action ?? null, sources: msg.sources ?? [], files: (msg.attachments ?? []).map(toFile), at: Date.parse(msg.created_at) });
   const FILE_ONLY_TEXT = "첨부한 자료를 보고 풀이해 줘"; // 서버(dto.FILE_ONLY_TEXT)와 같게
   const QUOTE_ONLY_TEXT = "이 부분을 더 자세히 설명해 줘"; // 서버(dto.QUOTE_ONLY_TEXT)와 같게
   let drivePromise = null;

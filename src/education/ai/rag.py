@@ -100,11 +100,12 @@ class Hit:
 
 def similar(db: Session, vector: list[float], *, user: m.User | None, concept_id: str | None = None, k: int = 5,
             exclude: list[str] | None = None, good_only: bool = False, verified_only: bool = True,
-            only: list[str] | None = None) -> list[Hit]:
-    """벡터와 가장 가까운 문제 — 이 사용자가 볼 수 있는 것만."""
+            only: list[str] | None = None, owned_only: bool = False) -> list[Hit]:
+    """벡터와 가장 가까운 문제 — 이 사용자가 볼 수 있는 것만 (owned_only 면 이 사용자 것만)."""
     dist = m.ProblemEmbedding.embedding.cosine_distance(vector)
+    mine = m.Problem.owner_user_id == (user.id if user else None)
     q = (select(m.Problem, dist.label("d")).join(m.ProblemEmbedding, m.ProblemEmbedding.problem_id == m.Problem.id)
-         .where(or_(m.Problem.owner_user_id.is_(None), m.Problem.owner_user_id == (user.id if user else None))))
+         .where(mine if owned_only else or_(m.Problem.owner_user_id.is_(None), mine)))
     if verified_only:
         q = q.where(m.Problem.verification == VerificationStatus.VERIFIED)
     if concept_id:
@@ -125,13 +126,14 @@ def search(db: Session, user: m.User | None, query: str, *, concept_id: str | No
     return similar(db, vec[0], user=user, concept_id=concept_id, k=k, good_only=good_only) if vec else []
 
 
-def duplicates(db: Session, vectors: list[list[float]], *, concept_id: str, user: m.User | None,
-               threshold: float | None = None) -> list[Hit | None]:
-    """새 문제마다 같은 개념에서 가장 비슷한 기존 문제 — 기준을 넘으면 그 문제, 아니면 None."""
+def duplicates(db: Session, vectors: list[list[float]], *, concept_id: str | None, user: m.User | None,
+               threshold: float | None = None, mine_only: bool = False) -> list[Hit | None]:
+    """새 문제마다 같은 개념에서 가장 비슷한 기존 문제 — 기준을 넘으면 그 문제, 아니면 None.
+    개념이 없는 문제(자유 주제)는 개념 대신 이 사용자의 문제 중에서 찾는다 (mine_only)."""
     t = get_settings().rag_duplicate_similarity if threshold is None else threshold
     out: list[Hit | None] = []
     for v in vectors:
-        hit = similar(db, v, user=user, concept_id=concept_id, k=1)
+        hit = similar(db, v, user=user, concept_id=concept_id, k=1, owned_only=mine_only)
         out.append(hit[0] if hit and hit[0].similarity >= t else None)
     return out
 

@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     ai_self_correct: bool = True        # 검토에서 떨어지면 이유를 생성 AI 에 알려 고치게 한다 (하네스 3단계)
     ai_tool_check_domains: str = "math,physics"
     ai_chat_agent: bool = True               # 대화의 현황·상담 질문을 도구를 쓰는 에이전트가 답한다
+    # 일반 채팅(프로젝트 없음)의 문제 요청 — AI 가 요청을 먼저 해석하고(과목·주제·시험·난이도) 공식 개념에 연결한다 (services/open_request.py)
+    ai_open_request: bool = True
+    # 특정 시험·연도·최신 경향을 말한 요청이면 OpenAI 웹 검색으로 출제 경향을 찾아 반영한다 (출처를 답에 붙인다)
+    ai_web_search: bool = True
+    openai_model_search: str = "gpt-6-luna"
+    openai_effort_search: str = "low"
     embedding_model: str = "text-embedding-3-small"
     rag_duplicate_similarity: float = 0.95  # 같은 개념에 이만큼 비슷한 문제가 있으면 중복으로 버린다
     # 한 사람이 하루(서비스 시간대 기준)에 쓸 수 있는 AI — 비용(달러)과 호출 수 중 먼저 닿는 쪽. 0 이면 제한 없음. 운영자는 제외

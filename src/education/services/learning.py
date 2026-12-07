@@ -85,7 +85,7 @@ def problem_views(db: Session, user: m.User, problem_ids: list[str], session_id:
         a = last.get(pid)
         views.append(ProblemView(
             id=p.id, domain=p.domain, concept_ids=p.concept_ids, difficulty=p.difficulty, problem_type=p.problem_type,
-            stem=p.stem, choices=p.choices, unit=(p.answer_spec or {}).get("unit") or None, saved=pid in saved,
+            stem=p.stem, choices=p.choices, unit=(p.answer_spec or {}).get("unit") or None, topic=p.topic, saved=pid in saved,
             attempt=AttemptView(answer=a.answer, correct=a.correct, score=a.score, feedback=a.feedback) if a else None,
             answer=p.answer if a else None, solution=p.solution if a else None,
         ))

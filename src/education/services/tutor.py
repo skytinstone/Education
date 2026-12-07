@@ -2,6 +2,7 @@
 
 먼저 무엇을 원하는지 판단한다 (services/intent.py — 이전 대화·학습 현황을 함께 본다).
 문제 요청이면 개념·난이도·문항 수를 읽어 새 문제를 만들고 검증한다(services/generator.py).
+일반 대화(프로젝트 없음)는 AI 가 요청을 해석하고 필요하면 웹에서 출제 경향을 찾는다(services/open_request.py).
 AI 가 없거나 실패하거나 개념을 못 찾으면, 문제 은행의 검증된 문제에서 고른다.
 """
 
@@ -20,7 +21,7 @@ from education.harness.trace import Trace
 from education.config import get_settings
 from education.db import models as m
 from education.schemas import Domain, VerificationStatus
-from education.services import explain, generator, intent, learning, quota, textbooks
+from education.services import explain, generator, intent, learning, open_request, quota, textbooks
 from education.services.llm import Attachment, LLMError, get_llm
 
 log = logging.getLogger(__name__)
@@ -86,6 +87,7 @@ class Reply:
     intent: str | None = None          # services/intent.py 의 판단 (글자 기준·AI 판단 모두)
     suggestions: list[str] = field(default_factory=list)
     action: dict | None = None         # 화면에 시키는 일 (예: 오른쪽 패널에 시험 화면)
+    sources: list[dict] = field(default_factory=list)  # 참고한 웹 자료 [{title, url}] (일반 대화의 웹 검색)
 
 
 def reply_full(db: Session, user: m.User, text: str, project: m.Project | None,
@@ -121,7 +123,7 @@ def reply_full(db: Session, user: m.User, text: str, project: m.Project | None,
         return Reply((f"{why.split('.')[0]}. 대신 문제 은행의 검증된 문제 {len(ids)}개를 보여드려요."
                       if ids else why), ids, intent="quota")
     if llm is None:  # AI 가 없으면 문제 은행에서
-        return Reply(*reply(db, user, text, project), intent="make_problems")
+        return reply(db, user, text, project)
 
     kind, request = intent.fast_route(text, has_history), text
     if kind is None:
@@ -150,7 +152,7 @@ def reply_full(db: Session, user: m.User, text: str, project: m.Project | None,
             return Reply(line, explanation=payload, intent="explain")
         except LLMError as e:
             log.warning("AI 풀이 실패: %s", e)
-    return Reply(*reply(db, user, request, project), intent="make_problems")
+    return reply(db, user, request, project)
 
 
 def _agent_reply(db: Session, user: m.User, project: m.Project | None, session: m.ChatSession | None, text: str) -> Reply | None:
@@ -239,8 +241,12 @@ def _files_reply(db: Session, llm, user: m.User, text: str, files: list[Attachme
     return Reply(line.replace("풀이를 정리", "첨부한 자료를 읽고 풀이를 정리", 1), explanation=payload, intent="explain_file")
 
 
-def reply(db: Session, user: m.User, text: str, project: m.Project | None) -> tuple[str, list[str]]:
-    """(답변 문장, 문제 id 목록)"""
+def reply(db: Session, user: m.User, text: str, project: m.Project | None) -> Reply:
+    """문제 요청에 답한다.
+    - 프로젝트 대화: 프로젝트 범위 안에서 개념을 고르고 교재·기출·문제 형식을 따른다.
+    - 일반 대화: AI 가 요청을 해석해 공식 개념에 연결하거나 자유 주제로, 필요하면 웹에서 출제 경향을 찾아 만든다
+      (services/open_request.py). 해석이 실패하면 아래 글자 맞추기로.
+    AI 가 없거나 실패하면 문제 은행의 검증된 문제에서 고른다."""
     project_domain = db.get(m.Concept, project.subject_id).domain if project else None
     domain = detect_domain(text, project_domain)
     project_scope = (project.unit_ids or [project.subject_id]) if project else None
@@ -248,7 +254,20 @@ def reply(db: Session, user: m.User, text: str, project: m.Project | None) -> tu
 
     llm = get_llm()
     note = ""
-    if llm:
+    opened = None
+    if llm and project is None and get_settings().ai_open_request:
+        try:
+            opened = open_request.make_problems(db, llm, user, text, max_count=MAX_PROBLEMS)
+        except (LLMError, ValueError) as e:
+            log.warning("AI 문제 생성 실패: %s", e)
+            opened = open_request.Outcome(text=None)
+        if opened and opened.problem_ids:
+            return Reply(opened.text, opened.problem_ids, intent="make_problems", sources=opened.sources)
+        if opened:  # 해석은 했지만 만들지 못했다 — 해석한 개념·분야의 문제 은행에서
+            note = "새로 만든 문제가 검산을 통과하지 못해서, "
+            scope = [opened.concept_id] if opened.concept_id else scope
+            domain = opened.domain or domain
+    if llm and opened is None:
         plan = generator.plan_request(db, text, user=user, domain=domain, scope_ids=project_scope, max_count=MAX_PROBLEMS)
         if plan:
             # 프로젝트에 올린 기출 중 같은 개념의 문제가 있으면 본보기로 쓴다
@@ -266,8 +285,8 @@ def reply(db: Session, user: m.User, text: str, project: m.Project | None) -> tu
             if report and report.accepted:
                 concept = db.get(m.Concept, plan.concept_id)
                 dropped = f" 검산에서 떨어진 {len(report.rejected)}문제는 뺐어요." if report.rejected else ""
-                return (f"'{concept.name}' 문제 {len(report.accepted)}개를 만들고 한 번 더 풀어 검산했어요.{dropped} "
-                        "틀린 문제는 오답노트에 저절로 담겨요.", report.accepted)
+                return Reply(f"'{concept.name}' 문제 {len(report.accepted)}개를 만들고 한 번 더 풀어 검산했어요.{dropped} "
+                             "틀린 문제는 오답노트에 저절로 담겨요.", report.accepted, intent="make_problems")
             note = "새로 만든 문제가 검산을 통과하지 못해서, "
         else:
             note = "어떤 개념인지 알아듣지 못해서, "
@@ -275,6 +294,8 @@ def reply(db: Session, user: m.User, text: str, project: m.Project | None) -> tu
     ids = _from_bank(db, user, text, domain, scope)
     if not ids:
         where = f"'{db.get(m.Concept, scope[0]).name}' " if scope and len(scope) == 1 else "이 범위의 "
-        return f"문제 은행에 아직 {where}문제가 없어요. 잠시 후 다시 요청하거나 개념을 구체적으로 말해 주세요 (예: 치환적분 3문제).", []
+        return Reply(f"{note}문제 은행에 아직 {where}문제가 없어요. 잠시 후 다시 요청하거나 개념을 구체적으로 말해 주세요 (예: 치환적분 3문제).",
+                     intent="make_problems")
     prefix = note or "지금은 "
-    return f"{prefix}검증된 문제 은행에서 {len(ids)}개를 골라 드려요. 틀린 문제는 오답노트에 저절로 담겨요.", ids
+    return Reply(f"{prefix}검증된 문제 은행에서 {len(ids)}개를 골라 드려요. 틀린 문제는 오답노트에 저절로 담겨요.", ids,
+                 intent="make_problems")
