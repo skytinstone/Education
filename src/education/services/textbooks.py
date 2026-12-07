@@ -49,7 +49,7 @@ OCR_WORKERS = 3                # 동시에 보내는 판독 요청 수
 STEP_PAGES = 24                # 이만큼 처리할 때마다 저장 (재시작하면 여기서부터)
 RENDER_SCALE = 150 / 72        # 판독용 이미지 해상도 150dpi
 STALE = timedelta(minutes=4)   # heartbeat 가 이만큼 끊기면 멈춘 것으로 보고 이어받는다
-EMBED_CHARS = 6000             # 임베딩에 넣는 쪽 글자 수 상한
+EMBED_CHARS = 4000             # 임베딩에 넣는 쪽 글자 수 상한
 FRONT_PAGES = 16               # 서지 정보·목차를 읽을 앞쪽 수
 ACTIVE = ("uploaded", "reading", "indexing")
 
@@ -224,6 +224,14 @@ def _log_call(db: Session, purpose: str, user_id: uuid.UUID, usage=None, model: 
                      reasoning_tokens=usage.reasoning_tokens, latency_ms=usage.latency_ms))
 
 
+CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
+def clean(text: str) -> str:
+    """PDF 글자 층의 제어 문자 정리 — PostgreSQL text 는 NUL(0x00)을 받지 않는다."""
+    return CONTROL.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+
+
 PAGE_NUM = re.compile(r"^\s*[-–]?\s*(\d{1,4})\s*[-–]?\s*$")
 
 
@@ -252,7 +260,7 @@ def _read_pages(db: Session, book: m.Textbook, llm: LLM | None) -> None:
                 page = doc[no - 1]
                 try:
                     tp = page.get_textpage()
-                    text = tp.get_text_range().replace("\r\n", "\n").strip()
+                    text = clean(tp.get_text_range()).strip()
                     tp.close()
                 finally:
                     page.close()
@@ -311,23 +319,33 @@ def _ocr(db: Session, book: m.Textbook, doc: pdfium.PdfDocument, pages: list[int
             got = {p.index: p for p in result.data.pages}
             for k, no in enumerate(group, 1):
                 p = got.get(k)
-                text = (p.text if p else "").strip()
+                text = clean(p.text if p else "").strip()
                 label = ((p.printed_page or "").strip()[:16] or None) if p else None
                 rows.append(m.TextbookPage(textbook_id=book.id, page_no=no, text=text, method="ocr" if text else "blank", label=label))
     return rows
 
 
 def _outline(path: Path) -> list[dict]:
-    """PDF 책갈피(있으면) → [{title, page, level}]"""
+    """PDF 책갈피(있으면) → [{title, page, level}]. 목차는 덤이라 어떤 오류가 나도 빈 목록 (처리를 멈추지 않는다)."""
     try:
         doc = pdfium.PdfDocument(str(path))
     except Exception:
         return []
+    out = []
     try:
-        return [{"title": b.title.strip()[:160], "page": b.page_index + 1, "level": min(2, b.level + 1)}
-                for b in doc.get_toc(max_depth=2) if b.title and b.title.strip() and b.page_index is not None][:120]
+        for b in doc.get_toc(max_depth=2):  # pypdfium2 5.x: PdfBookmark — get_title() · get_dest().get_index() · level
+            title = clean(b.get_title() or "").strip()
+            dest = b.get_dest()
+            index = dest.get_index() if dest is not None else None
+            if title and index is not None and index >= 0:
+                out.append({"title": title[:160], "page": index + 1, "level": 1 if b.level == 0 else 2})
+            if len(out) >= 120:
+                break
+    except Exception:
+        log.exception("교재 책갈피 읽기 실패 %s", path.name)
     finally:
         doc.close()
+    return out
 
 
 def label_to_page(db: Session, book_id: uuid.UUID) -> tuple[dict[str, int], int | None]:
@@ -379,7 +397,7 @@ def _embed_pages(db: Session, book: m.Textbook) -> None:
     while True:
         rows = list(db.scalars(select(m.TextbookPage).where(
             m.TextbookPage.textbook_id == book.id, m.TextbookPage.embedding.is_(None), m.TextbookPage.method != "blank")
-            .order_by(m.TextbookPage.page_no).limit(96)))
+            .order_by(m.TextbookPage.page_no).limit(32)))  # 32쪽 × 4,000자 — 요청당 토큰 한도 안쪽
         if not rows:
             return
         vecs = rag.embed(db, [_embed_text(book, r) for r in rows], user=user)

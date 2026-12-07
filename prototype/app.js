@@ -3092,6 +3092,7 @@
     function statusHTML(b) {
       if (b.status === "ready") return "";
       if (b.status === "failed") return `<div class="tb-status bad"><i data-lucide="circle-alert"></i><span>${esc(b.error ?? "읽지 못했어요")}</span>
+        <small>${b.pages_done.toLocaleString()} / ${b.page_count.toLocaleString()}쪽까지 읽어 뒀어요 (처음부터 다시 읽지 않아요)</small>
         <button class="btn-ghost small" data-tb-retry="${b.id}"><i data-lucide="rotate-cw"></i>이어서 읽기</button></div>`;
       const pct = b.status === "indexing" ? 100 : Math.round((b.pages_done / Math.max(1, b.page_count)) * 100);
       const label = b.status === "uploaded" ? "읽을 준비 중" : b.status === "indexing" ? "목차·검색 준비 중"
