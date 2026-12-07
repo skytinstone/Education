@@ -163,6 +163,7 @@ def project_workspace(project_id: UUID, user: CurrentUser, db: DB) -> dict:
             "answer_status": (row.status if row else None) or ("sheet" if p.answer else None),
             "manual": bool(row and row.manual_answer is not None), "page": meta.get("page"), "domain": p.domain,
             "has_solution": bool(row and (row.ai_solution or row.sheet_explanation)),
+            "book_refs": answer_key.meta_of(row)["book_refs"],
         })
     out.sort(key=lambda x: (x["material_id"], x["number"] if x["number"] is not None else 10_000))
     return {"materials": [MaterialOut.model_validate(x).model_dump(mode="json") for x in mats], "problems": out}
@@ -321,6 +322,9 @@ def ask_about_answer_key(material_id: UUID, body: AskIn, user: CurrentUser, db: 
         lines.append(f"정답 파일 해설: {row.sheet_explanation}")
     if row and row.ai_solution:
         lines.append(f"해설: {row.ai_solution}")
+    book = textbooks.context_for(db, user, db.get(m.Project, material.project_id), problem.stem, k=3, total=4000)
+    if book:
+        lines.append(f"교재 발췌:\n{book}")
     try:
         line, payload = explain.ask_about(db, llm, user, question=body.question.strip(), quote=body.quote.strip(),
                                           context="\n".join(lines), history=[(t.q, t.a) for t in body.history])

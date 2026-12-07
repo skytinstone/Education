@@ -2625,8 +2625,18 @@
   };
   const QTYPE_NAME = { multiple_choice: "객관식", short_answer: "단답형", text: "주관식", numeric: "수치형", essay: "서술형" };
   const DIFF_NAME = ["기본", "쉬움", "보통", "어려움", "최고난도"];
-  const wsState = {}; // 프로젝트별 { sel: 자료 id | "all", view: "list" | "erd", open: Set }
+  const wsState = {}; // 프로젝트별 { sel: 자료 id | "all", view: 검수 | 표 | 문항별 비교 | 분석 리포트, cur: 고른 문항 id, open: Set }
+  // 해설 본문: '[핵심 개념]' 같은 머리말은 소제목으로, '1) …' 단계는 번호를 왼쪽에 매달아 줄이 겹치지 않게
+  function solHTML(text) {
+    return `<div class="sol">${String(text ?? "").split(/\n+/).map((l) => l.trim()).filter(Boolean).map((l) => {
+      const h = l.match(/^\[([^\]]{1,14})\]\s*(.*)$/);
+      if (h) return `<h6>${esc(h[1])}</h6>${h[2] ? `<p data-math>${esc(h[2])}</p>` : ""}`;
+      const st = l.match(/^(\d{1,2})\)\s*(.*)$/);
+      return st ? `<p class="step" data-math><em>${st[1]})</em>${esc(st[2])}</p>` : `<p data-math>${esc(l)}</p>`;
+    }).join("")}</div>`;
+  }
   const ansLabel = (q, a = q.answer) => (!a ? "–" : q.choices ? (CIRC[Number(a) - 1] ?? a) : texAns(a));
+  const inlineTex = (t) => String(t).replace(/\\dfrac/g, "\\tfrac").replace(/\\displaystyle/g, "");
   const hasAnswer = (q) => !!q.answer && !["uncertain", "failed"].includes(q.answer_status);
 
   function renderProject(id, params) {
@@ -2642,7 +2652,7 @@
     const sessions = Store.state.sessions.filter((s) => s.projectId === id).sort((a, b) => b.updatedAt - a.updatedAt);
     const units = p.unitIds.length ? p.unitIds : childrenOf(p.subjectId).map((u) => u.id);
     const api = Store.mode === "api";
-    wsState[id] ??= { sel: "all", view: "list", open: new Set() };
+    wsState[id] ??= { sel: "all", view: "review", cur: null, open: new Set() };
     const chip = (_icon, text) => `<span class="ws-chip">${esc(text)}</span>`;
 
     view.innerHTML = `
@@ -2676,26 +2686,19 @@
       </section>
 
       ${api ? `
-      <div class="ws-grid">
-        <section class="panel ws-col ws-book" aria-label="교재"><div id="ws-book">${skel(4)}</div></section>
-        <section class="panel ws-col ws-files">
-          <div class="ws-col-head"><h3>올린 문제</h3>
-            <button class="icon-btn" data-ws-upload title="기출·교재 올리기" aria-label="기출 올리기"><i data-lucide="plus"></i></button></div>
-          <div id="ws-files">${skel(4)}</div>
-        </section>
-        <section class="panel ws-col ws-sheet"><div id="ws-sheet">${skel(6)}</div></section>
-        <aside class="panel ws-col ws-report">
-          <div id="ws-report">${skel(5)}</div>
-          <div class="ws-gen">
-            <h4>기출을 닮은 새 문제</h4>
-            <div class="seg small" id="gen-level">${[["easier", "쉽게"], ["same", "비슷하게"], ["harder", "어렵게"]].map(([k, v]) => `<button type="button" data-level="${k}" class="${k === "same" ? "on" : ""}">${v}</button>`).join("")}</div>
-            <div class="ws-gen-row">
-              <select class="select" id="gen-count" aria-label="문항 수">${[1, 2, 3, 4, 5].map((k) => `<option value="${k}" ${k === 3 ? "selected" : ""}>${k}문제</option>`).join("")}</select>
-              <button class="btn-ghost" id="gen-go"><i data-lucide="wand-sparkles"></i>만들기</button>
-            </div>
-            <p class="mini" id="gen-status">만든 문제는 다른 AI가 다시 풀어 검산한 뒤 대화로 열려요</p>
+      <div class="ws-grid kws">
+        <aside class="panel ws-col ws-side" aria-label="교재와 올린 문제">
+          <div class="ws-book"><div id="ws-book">${skel(3)}</div></div>
+          <div class="ws-side-files">
+            <div class="ws-col-head"><h3>올린 문제</h3>
+              <button class="icon-btn" data-ws-upload title="기출·교재 올리기" aria-label="기출 올리기"><i data-lucide="plus"></i></button></div>
+            <div id="ws-files">${skel(4)}</div>
           </div>
         </aside>
+        <div class="ws-main">
+          <section class="panel ws-col ws-sheet"><div id="ws-sheet">${skel(6)}</div></section>
+          <div id="ws-strip"></div>
+        </div>
       </div>` : '<div class="ai-slot" style="margin-top:16px"><i data-lucide="info"></i><div>기출 업로드와 분석 리포트는 로그인해서 서버 화면으로 열었을 때 쓸 수 있어요.</div></div>'}
 
       <section class="panel ws-extra" id="ws-more">
@@ -2743,6 +2746,7 @@
     async function load() {
       if (!here()) return;
       try { data = await Store.workspace(id); } catch (e) { $("#ws-files").innerHTML = `<p class="mini">${esc(e.message)}</p>`; return; }
+      Object.values(keys).forEach((k) => (k.dirty = true));
       if (!here()) return;
       if (st.sel !== "all" && !data.materials.some((x) => x.id === st.sel)) st.sel = "all";
       draw();
@@ -2757,7 +2761,7 @@
     const answerFileOf = (mid) => data.materials.find((x) => x.kind === "answer_sheet" && x.answer_for_id === mid);
     const problemsOf = (mid) => data.problems.filter((q) => q.material_id === mid);
 
-    function draw() { drawKpi(); drawFiles(); drawSheet(); drawReport(); icons(); if (st.view === "erd") requestAnimationFrame(drawErdLines); }
+    function draw() { drawKpi(); drawFiles(); drawSheet(); drawReport(); drawStrip(); icons(); }
 
     function drawKpi() {
       const total = data.problems.length, ok = data.problems.filter(hasAnswer).length;
@@ -2793,26 +2797,281 @@
         ${list.length ? "" : '<div class="ws-empty"><i data-lucide="file-up"></i><b>아직 올린 기출이 없어요</b><span>PDF나 사진을 올리면 AI가 문항을 읽어 정답과 함께 정리해요</span><button class="btn-primary" data-ws-upload><i data-lucide="upload"></i>기출 올리기</button></div>'}`;
     }
 
+    // ---------- 가운데: 검수 · 표 · 문항별 비교 · 분석 리포트 ----------
+    const GEN_HTML = `
+      <div class="ws-gen">
+        <h4><i data-lucide="wand-sparkles"></i>기출을 닮은 새 문제</h4>
+        <div class="seg small" id="gen-level">${[["easier", "쉽게"], ["same", "비슷하게"], ["harder", "어렵게"]].map(([k, v]) => `<button type="button" data-level="${k}" class="${k === "same" ? "on" : ""}">${v}</button>`).join("")}</div>
+        <div class="ws-gen-row">
+          <select class="select" id="gen-count" aria-label="문항 수">${[1, 2, 3, 4, 5].map((k) => `<option value="${k}" ${k === 3 ? "selected" : ""}>${k}문제</option>`).join("")}</select>
+          <button class="btn-ghost" id="gen-go"><i data-lucide="wand-sparkles"></i>만들기</button>
+        </div>
+        <p class="mini" id="gen-status">만든 문제는 다른 AI가 다시 풀어 검산한 뒤 대화로 열려요</p>
+      </div>`;
+    const VIEWS = [["review", "검수", "columns-3"], ["list", "표", "table-2"], ["compare", "문항별 비교", "rows-3"], ["report", "분석 리포트", "chart-no-axes-column"]];
+    const keys = {}; // 자료 id → { stamp, data: 정답지 내용(해설 · 핵심 개념 · 교재 근거), dirty, loading }
+    const origUrls = new Map(); // 자료 id → 원본 파일 blob URL 약속 (로그인 헤더가 필요해 iframe 에 주소를 바로 못 넣는다)
+    const keyStamp = (mat) => `${mat.answer_key_status}|${mat.answer_key_done}|${mat.answer_key_at ?? ""}`;
+    const focusMat = () => (st.sel === "all" ? sheets().find((x) => x.status === "ready" && problemsOf(x.id).length) : data.materials.find((x) => x.id === st.sel));
+    const curQ = (qs) => { const q = qs.find((x) => x.id === st.cur) ?? qs[0]; st.cur = q?.id ?? null; return q; };
+    const keyItem = (mid, pid) => keys[mid]?.data?.items.find((x) => x.id === pid);
+    const toneOf = (q) => (ANS_STATUS[q.answer_status] ?? ["정답 없음", "none"])[1];
+    const noOf = (q, qs) => q.number ?? qs.indexOf(q) + 1;
+    const showConcept = (it) => it?.concept && !/^\s*\[핵심 개념\]/m.test(it.solution ?? "");
+    const srcHTML = (q) => (q.answer_source ? `<span class="src"><i class="sd sd-${q.answer_source}"></i>${SRC_LABEL[q.answer_source]}</span>` : '<span class="src">—</span>');
+    const choicesHTML = (q) => (q.choices ? `<ol class="ws-choices">${q.choices.map((c, k) => `<li class="${String(k + 1) === q.answer ? "on" : ""}"><span>${CIRC[k]}</span><span data-math>${esc(c)}</span></li>`).join("")}</ol>` : "");
+    const autoNote = (fm) => (st.sel === "all" ? `<p class="mini erd-note">자료를 고르지 않아 <b>${esc(fm.filename)}</b>을 보여 드려요. 왼쪽에서 다른 자료를 고를 수 있어요</p>` : "");
+
+    async function ensureKey(mat) {
+      const k = keys[mat.id];
+      if (k?.loading || (k && k.stamp === keyStamp(mat) && !k.dirty)) return;
+      keys[mat.id] = { ...(k ?? {}), loading: true };
+      let v = null;
+      try { v = await Store.answerKey(mat.id); } catch { /* 정답지가 없으면 빈 칸으로 */ }
+      keys[mat.id] = { stamp: keyStamp(mat), data: v };
+      if (here() && focusMat()?.id === mat.id && ["review", "compare"].includes(st.view)) { drawSheet(); icons(); }
+    }
+
     function drawSheet() {
+      if (!VIEWS.some(([k]) => k === st.view)) st.view = "review";
+      const host = $("#ws-sheet");
+      if (!host) return;
+      if (!$("#kv-headbox", host)) host.innerHTML = '<div id="kv-headbox"></div><div id="kv-body"></div>';
       const mat = st.sel === "all" ? null : data.materials.find((x) => x.id === st.sel);
       const qs = mat ? problemsOf(mat.id) : data.problems;
-      const ok = qs.filter(hasAnswer).length;
-      const erdMat = mat ?? sheets().find((x) => x.status === "ready" && problemsOf(x.id).length);
+      const ok = qs.filter(hasAnswer).length, af = mat ? answerFileOf(mat.id) : null;
       const keyBtn = mat && mat.status === "ready" && mat.problem_count
-        ? (mat.answer_key_status === "done" ? `<a class="btn-ghost" href="#/answer-key/${mat.id}"><i data-lucide="file-check-2"></i>정답지</a>`
+        ? (mat.answer_key_status === "done" ? `<a class="btn-ghost" href="#/answer-key/${mat.id}"><i data-lucide="file-check-2"></i>정답지 열기</a>`
           : mat.answer_key_status === "running" ? '<span class="ws-tag"><i data-lucide="loader" class="spin"></i>정답지 만드는 중</span>'
           : `<button class="btn-ghost" data-ak-make="${mat.id}"><i data-lucide="file-pen-line"></i>정답지 만들기</button>`) : "";
-      $("#ws-sheet").innerHTML = `
-        <div class="ws-col-head">
-          <div><h3>${mat ? esc(mat.filename) : "모든 문제"}</h3><small>${qs.length}문항 · 정답 있음 ${ok}/${qs.length}</small></div>
+      $("#kv-headbox").innerHTML = `
+        <div class="kv-head">
+          <div class="kv-title"><h3>${mat ? esc(mat.filename) : "모든 문제"}</h3>
+            <small>${qs.length}문항 · 정답 있음 ${ok}/${qs.length}${af ? ` · 정답 파일 <b>${esc(af.filename)}</b>` : mat && mat.status === "ready" && mat.problem_count ? ` · <button class="link-btn" data-attach-answer="${mat.id}">정답 파일 연결</button>` : ""}</small></div>
           <div class="ws-sheet-actions">
-            <div class="seg small"><button data-ws-view="list" class="${st.view === "list" ? "on" : ""}">문제·정답</button><button data-ws-view="erd" class="${st.view === "erd" ? "on" : ""}">정답 연결 보기</button></div>
+            <div class="seg small kv-tabs" role="tablist" aria-label="보기">${VIEWS.map(([k, t, ic]) => `<button role="tab" aria-selected="${st.view === k}" data-ws-view="${k}" class="${st.view === k ? "on" : ""}"><i data-lucide="${ic}"></i>${t}</button>`).join("")}</div>
             ${keyBtn}
           </div>
+        </div>`;
+      const body = $("#kv-body");
+      if (!qs.length && st.view !== "report") {
+        body.dataset.v = "";
+        body.innerHTML = '<div class="ws-empty"><i data-lucide="table-2"></i><b>아직 읽은 문항이 없어요</b><span>왼쪽에서 기출을 올리면 문항과 정답이 여기에 정리돼요</span></div>';
+        return;
+      }
+      if (st.view === "review") return drawReview(body);
+      body.dataset.v = st.view;
+      if (st.view === "list") body.innerHTML = listHTML(qs, !mat);
+      else if (st.view === "compare") { body.innerHTML = compareHTML(); const fm = focusMat(); if (fm) ensureKey(fm); }
+      else { body.innerHTML = `<div class="kr"><div id="ws-report"></div>${GEN_HTML}</div>`; drawReport(); }
+    }
+
+    // 검수: 번호 · 한 줄 표 · [원본 문제지 | 문항 상세 | 생성된 정답지] — 고른 문항을 세 칸이 함께 따라간다
+    function drawReview(body) {
+      const fm = focusMat();
+      if (!fm) { body.dataset.v = ""; body.innerHTML = '<div class="ws-empty"><i data-lucide="columns-3"></i><b>검수할 문제지가 없어요</b><span>문항을 다 읽은 기출이 생기면 여기서 원본과 정답지를 나란히 봐요</span></div>'; return; }
+      const qs = problemsOf(fm.id), q = curQ(qs);
+      if (body.dataset.v !== "review" || body.dataset.mid !== fm.id) {
+        body.dataset.v = "review"; body.dataset.mid = fm.id;
+        body.innerHTML = `${autoNote(fm)}
+          <div class="kv-tool" id="kv-tool"></div>
+          <div class="kt" id="kv-table" role="table" aria-label="문항과 정답"></div>
+          <div class="kv3">
+            <section class="kv-pane kv-orig" aria-label="원본 문제지"><div class="kv-ph" id="kv-orig-h"></div><div class="kv-doc" id="kv-orig">${skel(4)}</div></section>
+            <section class="kv-pane kv-mid" id="kv-mid" aria-label="문항 상세"></section>
+            <section class="kv-pane kv-key" aria-label="생성된 정답지"><div class="kv-ph" id="kv-key-h"></div><div class="kv-doc kv-paper" id="kv-key"></div></section>
+          </div>`;
+      }
+      const warnN = qs.filter((x) => ["conflict", "uncertain"].includes(x.answer_status)).length;
+      const okN = qs.filter((x) => hasAnswer(x) && x.answer_status !== "conflict").length;
+      $("#kv-tool").innerHTML = `
+        <div class="kv-nums" aria-label="문항 번호">${qs.map((x) => `<button class="kv-num ${x.id === q.id ? "on" : ""} ${toneOf(x)}" data-kv-q="${x.id}" aria-label="${noOf(x, qs)}번" aria-pressed="${x.id === q.id}">${noOf(x, qs)}</button>`).join("")}</div>
+        <span class="kv-hint"><kbd>↑</kbd><kbd>↓</kbd> 문항 이동</span>
+        <span class="kv-counts"><span class="ok">● 확인 ${okN}</span><span class="warn">● 확인 필요 ${warnN}</span><span class="none">● 정답 없음 ${qs.length - okN - warnN}</span></span>
+        <button class="btn-ghost small" data-kv-erd><i data-lucide="network"></i>ERD 크게 보기</button>`;
+      $("#kv-table").innerHTML = `
+        <div class="kt-tr kt-th" role="row"><span>번호</span><span>문제</span><span>정답</span><span>출처</span><span>교재 근거</span><span>상태</span></div>
+        ${qs.map((x) => {
+          const [label, tone] = ANS_STATUS[x.answer_status] ?? ["정답 없음", "none"];
+          const refs = keyItem(fm.id, x.id)?.book_refs ?? x.book_refs ?? [];
+          return `<div class="kt-tr ${x.id === q.id ? "on" : ""}" role="row" data-kv-q="${x.id}" tabindex="-1">
+            <b>${noOf(x, qs)}</b><span class="kt-stem" data-math title="${esc(x.stem.slice(0, 200))}">${esc(inlineTex(x.stem))}</span>
+            <b class="kt-ans" data-math title="${esc(ansLabel(x))}">${esc(inlineTex(ansLabel(x)))}</b>${srcHTML(x)}
+            <span class="kt-ref">${refs.length ? esc(refs.join(", ")) : "—"}</span><span class="ws-badge ${tone}">${label}</span></div>`;
+        }).join("")}`;
+      $("#kv-orig-h").innerHTML = `<b>원본 문제지</b><span>${q.page ? `${q.page}쪽` : ""}<button class="icon-btn" data-orig="${fm.id}" data-page="${q.page ?? ""}" title="새 창에서 크게 보기" aria-label="원본 새 창에서 보기"><i data-lucide="maximize-2"></i></button></span>`;
+      $("#kv-mid").innerHTML = detailHTML(fm, q, qs);
+      $("#kv-key-h").innerHTML = `<b>정답지<small>생성된 정답 · 해설</small></b><span>${fm.answer_key_status === "done" ? `<a class="btn-ghost small" href="#/answer-key/${fm.id}"><i data-lucide="file-down"></i>PDF 저장 · 인쇄</a>` : ""}</span>`;
+      $("#kv-key").innerHTML = keyPaperHTML(fm, q);
+      fillOrig(fm, q);
+      ensureKey(fm);
+      requestAnimationFrame(() => { into($("#kv-table .kt-tr.on"), $("#kv-table")); into($("#kv-key .kp-item.on"), $("#kv-key")); });
+    }
+    // 칸 안에서만 스크롤해 고른 줄을 보이게 한다 (화면 전체는 움직이지 않게)
+    function into(el, box) {
+      if (!el || !box) return;
+      const r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
+      if (r.top < b.top + 36 || r.bottom > b.bottom) box.scrollTop += r.top - b.top - 40;
+    }
+
+    function origOf(mid) {
+      if (!origUrls.has(mid)) origUrls.set(mid, Store.materialBlob(mid).then((bl) => ({ url: URL.createObjectURL(bl), type: bl.type }))
+        .catch((err) => { origUrls.delete(mid); throw err; }));
+      return origUrls.get(mid);
+    }
+    async function fillOrig(fm, q) {
+      const box = $("#kv-orig"), page = String(q?.page || 1);
+      if (!box || (box.dataset.mid === fm.id && box.dataset.page === page)) return;
+      box.dataset.mid = fm.id; box.dataset.page = page;
+      try {
+        const { url, type } = await origOf(fm.id);
+        if ($("#kv-orig") !== box || box.dataset.page !== page) return;
+        if (type.startsWith("image/")) { if (!$("img", box)) box.innerHTML = `<img src="${url}" alt="올린 원본 문제지" />`; return; }
+        box.innerHTML = `<iframe title="원본 문제지 ${page}쪽" src="${url}#page=${page}&view=FitH"></iframe>`;
+      } catch (err) { box.innerHTML = `<div class="ws-empty small"><i data-lucide="file-x"></i><b>${esc(err.message)}</b></div>`; icons(); }
+    }
+
+    function keyWaitHTML(fm) {
+      const k = keys[fm.id];
+      if (fm.answer_key_status === "running") return `<div class="ws-empty small"><i data-lucide="loader" class="spin"></i><b>정답지를 만들고 있어요 (${fm.answer_key_done}/${fm.problem_count})</b><span>문항마다 직접 풀고 검산한 뒤 자세한 해설을 붙여요. 1~3분 걸려요</span></div>`;
+      if (!k || k.loading && !k.data) return skel(3);
+      return `<div class="ws-empty small"><i data-lucide="file-pen-line"></i><b>${fm.answer_key_status === "failed" ? esc(fm.answer_key_error ?? "정답지를 만들지 못했어요") : "아직 해설이 없어요"}</b>
+        <span>문항마다 정답과 자세한 해설을 만들어요 — 핵심 개념 · 주어진 조건 · 단계별 풀이 · 검산 · 자주 하는 실수 · 교재 근거</span>
+        <button class="btn-primary" data-ak-make="${fm.id}"><i data-lucide="sparkles"></i>정답지 만들기</button></div>`;
+    }
+
+    function detailHTML(fm, q, qs) {
+      const it = keyItem(fm.id, q.id), i = qs.indexOf(q);
+      const [label, tone] = ANS_STATUS[q.answer_status] ?? ["정답 없음", "none"];
+      const refs = it?.book_refs ?? q.book_refs ?? [];
+      const sol = it?.solution, sheetSol = it?.sheet_explanation;
+      const old = fm.answer_key_status === "done" && keys[fm.id]?.data && !keys[fm.id].data.items.some((x) => x.concept);
+      return `
+        <div class="kv-ph"><b>${noOf(q, qs)}번${concept(q.concept_ids?.[0]) ? ` · ${esc(concept(q.concept_ids[0]).name)}` : ""}</b>
+          <span><button class="icon-btn" data-kv-step="-1" aria-label="이전 문항" ${i <= 0 ? "disabled" : ""}><i data-lucide="chevron-left"></i></button><button class="icon-btn" data-kv-step="1" aria-label="다음 문항" ${i >= qs.length - 1 ? "disabled" : ""}><i data-lucide="chevron-right"></i></button></span></div>
+        <div class="kv-detail">
+          <div class="kv-badges"><span class="ws-badge ${tone}">${label}</span>${srcHTML(q)}<span class="kv-sub">${esc(QTYPE_NAME[q.problem_type] ?? "")} · 난이도 ${q.difficulty}${q.needs_figure ? " · 그림 문항" : ""}</span></div>
+          <p class="kv-stem" data-math>${esc(q.stem)}</p>
+          ${choicesHTML(q)}
+          <div class="kv-answer"><span>정답</span><b data-math>${esc(ansLabel(q))}</b></div>
+          ${it?.status === "conflict" ? `<p class="kv-warn" data-math>시험지 정답 ${esc(akLabel(it, it.sheet_answer))} · AI 풀이 ${esc(akLabel(it, it.ai_answer))} — 어느 쪽이 맞는지 확인해 주세요</p>` : ""}
+          ${it?.status === "uncertain" ? '<p class="kv-warn">AI 가 두 번 풀어 답이 달랐어요. 해설을 읽고 확인해 주세요</p>' : ""}
+          ${showConcept(it) ? `<div class="kv-box"><h5><i data-lucide="lightbulb"></i>핵심 개념</h5><p data-math>${esc(it.concept)}</p></div>` : ""}
+          ${refs.length ? `<div class="kv-box"><h5><i data-lucide="book-open"></i>교재 근거</h5><p>${refs.map((r) => `<span class="kv-ref">교재 ${esc(r)}</span>`).join("")}</p></div>` : ""}
+          ${sheetSol ? `<div class="kv-box"><h5><i data-lucide="file-text"></i>정답 파일 해설</h5>${solHTML(sheetSol)}</div>` : ""}
+          ${sol ? `<div class="kv-box"><h5><i data-lucide="list-ordered"></i>${sheetSol ? "AI 해설" : "해설"}</h5>${solHTML(sol)}</div>` : sheetSol ? "" : keyWaitHTML(fm)}
+          ${it?.pitfalls?.length ? `<div class="kv-box kv-pit"><h5><i data-lucide="triangle-alert"></i>자주 하는 실수</h5><ul>${it.pitfalls.map((x) => `<li data-math>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+          ${old && fm.answer_key_status !== "running" ? `<p class="mini kv-old">이전 형식의 정답지예요. <button class="link-btn" data-ak-make="${fm.id}">다시 만들면</button> 핵심 개념 · 검산 · 자주 하는 실수 · 교재 근거까지 자세히 붙어요</p>` : ""}
         </div>
-        ${!qs.length ? '<div class="ws-empty"><i data-lucide="table-2"></i><b>아직 읽은 문항이 없어요</b><span>왼쪽에서 기출을 올리면 문항과 정답이 여기에 정리돼요</span></div>'
-          : st.view === "erd" ? erdHTML(erdMat, erdMat ? problemsOf(erdMat.id) : [], erdMat ? answerFileOf(erdMat.id) : null, !mat)
-          : listHTML(qs, !mat)}`;
+        <div class="kv-actions">
+          ${["conflict", "uncertain"].includes(q.answer_status) && q.answer ? `<button class="btn-primary" data-kv-confirm="${q.id}"><i data-lucide="check"></i>이 정답이 맞아요</button>` : ""}
+          <button class="btn-ghost" data-erd-ans="${q.id}"><i data-lucide="pencil"></i>정답 고치기</button>
+          ${fm.answer_key_status === "done" ? `<a class="btn-ghost" href="#/answer-key/${fm.id}"><i data-lucide="message-square-quote"></i>정답지에서 질문</a>` : ""}
+        </div>`;
+    }
+
+    function keyPaperHTML(fm, q) {
+      const k = keys[fm.id]?.data;
+      const items = k?.items.filter((it) => it.solution || it.sheet_explanation) ?? [];
+      if (!items.length) return keyWaitHTML(fm);
+      return `<div class="kp-title"><b>정답 · 해설</b><small>${esc(fm.filename)}${fm.answer_key_status === "running" ? ` · 만드는 중 ${fm.answer_key_done}/${fm.problem_count}` : ""}</small></div>
+        ${k.items.map((it, n) => `
+        <article class="kp-item ${it.id === q.id ? "on" : ""}" data-kv-q="${it.id}">
+          <div class="kp-head"><b>${it.number ?? n + 1}.</b><span data-math>${esc(akLabel(it))}</span></div>
+          ${showConcept(it) ? `<p class="kp-concept" data-math>${esc(it.concept)}</p>` : ""}
+          ${it.solution || it.sheet_explanation ? solHTML(it.solution || it.sheet_explanation) : '<p class="mini">해설 없음</p>'}
+          ${it.book_refs?.length ? `<p class="kp-refs">교재 ${esc(it.book_refs.join(", "))}</p>` : ""}
+        </article>`).join("")}`;
+    }
+
+    // 문항별 비교: 한 줄에 한 문항 — 원본 문제 | 생성된 정답 · 해설 | 상태
+    function compareHTML() {
+      const fm = focusMat();
+      if (!fm) return '<div class="ws-empty"><i data-lucide="rows-3"></i><b>비교할 문제지가 없어요</b></div>';
+      const qs = problemsOf(fm.id), loaded = !!keys[fm.id]?.data;
+      return `${autoNote(fm)}<div class="kc" role="table" aria-label="문항별 원본과 정답">
+        <div class="kc-tr kc-th" role="row"><span>번호</span><span>원본 문제</span><span>생성된 정답 · 해설</span><span>상태</span></div>
+        ${qs.map((q) => {
+          const it = keyItem(fm.id, q.id), open = st.open.has(q.id);
+          const [label, tone] = ANS_STATUS[q.answer_status] ?? ["정답 없음", "none"];
+          const sol = it?.solution || it?.sheet_explanation, refs = it?.book_refs ?? q.book_refs ?? [];
+          return `<div class="kc-tr ${q.id === st.cur ? "on" : ""}" role="row" data-kc-row="${q.id}">
+            <b class="kc-no">${noOf(q, qs)}</b>
+            <div class="kc-cell"><p class="kv-stem" data-math>${esc(q.stem)}</p>${choicesHTML(q)}
+              ${q.page || q.needs_figure ? `<button class="link-btn" data-orig="${fm.id}" data-page="${q.page ?? ""}"><i data-lucide="file-search"></i>원본${q.page ? ` ${q.page}쪽` : ""} 보기</button>` : ""}</div>
+            <div class="kc-cell"><div class="kv-answer"><span>정답</span><b data-math>${esc(ansLabel(q))}</b></div>
+              ${showConcept(it) ? `<p class="kp-concept" data-math>${esc(it.concept)}</p>` : ""}
+              ${sol ? `<div class="kp-sol ${open ? "" : "clamp"}">${solHTML(sol)}</div><button class="link-btn" data-kc-more="${q.id}">${open ? "접기" : "해설 전체 보기"}</button>`
+                : `<p class="mini">${loaded ? "아직 해설이 없어요 — 위의 ‘정답지 만들기’로 만들 수 있어요" : "해설을 불러오는 중…"}</p>`}
+              ${refs.length ? `<p class="kp-refs">교재 ${esc(refs.join(", "))}</p>` : ""}</div>
+            <div class="kc-side"><span class="ws-badge ${tone}">${label}</span>
+              ${["conflict", "uncertain"].includes(q.answer_status) && q.answer ? `<button class="btn-primary small" data-kv-confirm="${q.id}"><i data-lucide="check"></i>맞아요</button>` : ""}
+              <button class="btn-ghost small" data-erd-ans="${q.id}"><i data-lucide="pencil"></i>고치기</button>
+              <button class="btn-ghost small" data-kv-open="${q.id}"><i data-lucide="columns-3"></i>검수 화면</button></div>
+          </div>`;
+        }).join("")}
+      </div>`;
+    }
+
+    function stepQ(d) {
+      const fm = focusMat();
+      if (!fm) return;
+      const qs = problemsOf(fm.id), i = qs.findIndex((x) => x.id === st.cur);
+      const next = qs[Math.min(qs.length - 1, Math.max(0, (i < 0 ? 0 : i) + d))];
+      if (next) pickQ(next.id);
+    }
+    function pickQ(pid) {
+      st.cur = pid;
+      drawSheet(); icons();
+      if (st.view === "review") $("#kv-tool .kv-num.on")?.focus({ preventScroll: true });
+      if (st.view === "compare") $(`[data-kc-row="${CSS.escape(pid)}"]`)?.scrollIntoView({ block: "nearest" });
+    }
+
+    function openErd() {
+      const fm = focusMat();
+      if (!fm) return toast("매핑을 그릴 문제지가 없어요");
+      openSheet({
+        title: `정답 연결 보기 · ${fm.filename}`, wide: true,
+        body: `<div class="kv-erd">${erdHTML(fm, problemsOf(fm.id), answerFileOf(fm.id), false)}</div>`,
+        onMount: (f) => {
+          f.classList.add("erd-modal");
+          // 창이 커지며 나타나는 동안 잰 위치는 틀리므로, 움직임이 끝난 뒤에 다시 긋는다
+          requestAnimationFrame(drawErdLines);
+          f.addEventListener("animationend", drawErdLines);
+          f.addEventListener("transitionend", drawErdLines);
+          setTimeout(drawErdLines, 450);
+          const ro = new ResizeObserver(() => drawErdLines());
+          ro.observe($("#erd", f));
+          f.addEventListener("click", (e) => {
+            const x = e.target.closest("[data-erd-ans], [data-erd-num], [data-attach-answer]");
+            if (!x) return;
+            e.preventDefault();
+            closeOverlays();
+            if (x.dataset.erdAns) editAnswer(x.dataset.erdAns);
+            else if (x.dataset.erdNum) editNumber(x.dataset.erdNum);
+            else uploadAnswerFile(id, x.dataset.attachAnswer, load);
+          });
+        },
+        onSubmit: () => {},
+      });
+    }
+
+    // 아래 한 줄 리포트 — 자세한 건 '분석 리포트' 보기에서
+    function drawStrip() {
+      const host = $("#ws-strip");
+      if (!host) return;
+      const P = data.problems, total = P.length;
+      if (!total || st.view === "report") { host.innerHTML = ""; return; }
+      const tally = P.reduce((a, q) => { const k = concept(q.concept_ids?.[0])?.name ?? "분류 안 됨"; a[k] = (a[k] ?? 0) + 1; return a; }, {});
+      const [top, topN] = Object.entries(tally).sort((a, b) => b[1] - a[1])[0];
+      const avg = P.reduce((a, q) => a + q.difficulty, 0) / total, okN = P.filter(hasAnswer).length;
+      host.innerHTML = `<div class="panel ws-col kv-strip">
+        <b>분석 리포트</b>
+        <span>가장 많이 나온 유형 <b>${esc(top)}</b> · ${topN}문항</span>
+        <span>평균 난이도 <b>${avg.toFixed(1)}</b></span>
+        <span class="${okN < total ? "warn" : ""}">정답 있음 <b>${okN}/${total}</b></span>
+        <button class="link-btn" data-ws-view="report">리포트 전체 보기 →</button>
+        <button class="btn-primary" data-exam><i data-lucide="file-text"></i>시험 준비하기</button></div>`;
     }
 
     function listHTML(qs, grouped) {
@@ -2858,8 +3117,8 @@
           <div class="erd-ent">
             <div class="erd-h"><i data-lucide="table"></i>problem_answers<small>1 : 1</small></div>
             <div class="erd-c"><span><em>FK</em> problem_id</span><span>answer</span><span>source</span></div>
-            ${rows.map((q, i) => `<div class="erd-r ${hasAnswer(q) ? "" : q.answer ? "warn" : "missing"}" data-ar="${q.id}" data-src="${q.answer_source ?? ""}">
-              <code>→ #${q.number ?? i + 1}</code><button class="erd-edit" data-erd-ans="${q.id}" title="정답 고치기"><b data-math>${esc(ansLabel(q))}</b><i data-lucide="pencil"></i></button><span class="src">${q.answer_source ? `<i class="sd sd-${q.answer_source}"></i>${SRC_LABEL[q.answer_source]}` : "없음"}</span></div>`).join("")}
+            ${rows.map((q, i) => `<div class="erd-r ${hasAnswer(q) && q.answer_status !== "conflict" ? "" : q.answer ? "warn" : "missing"}" data-ar="${q.id}" data-src="${q.answer_source ?? ""}">
+              <code>→ #${q.number ?? i + 1}</code><button class="erd-edit" data-erd-ans="${q.id}" title="정답 고치기"><b data-math>${esc(inlineTex(ansLabel(q)))}</b><i data-lucide="pencil"></i></button><span class="src">${q.answer_source ? `<i class="sd sd-${q.answer_source}"></i>${SRC_LABEL[q.answer_source]}` : "없음"}</span></div>`).join("")}
           </div>
           <div class="erd-ent erd-sheet">
             <div class="erd-h"><i data-lucide="table"></i>materials<small>answer_sheet · N : 1</small></div>
@@ -2906,6 +3165,7 @@
     function drawReport() {
       const P = data.problems, total = P.length;
       const host = $("#ws-report");
+      if (!host) return;
       if (!total) {
         host.innerHTML = `<div class="ws-col-head"><h3>분석 리포트</h3></div>
           <div class="ws-empty small"><i data-lucide="chart-no-axes-column"></i><b>아직 분석할 문제가 없어요</b><span>기출을 올리면 출제 유형·난이도·정답 비율을 정리해 드려요</span></div>
@@ -2917,7 +3177,8 @@
       const topC = byConcept.slice(0, 6), restC = byConcept.slice(6).reduce((a, [, n]) => a + n, 0);
       const byDiff = [1, 2, 3, 4, 5].map((k) => P.filter((q) => q.difficulty === k).length);
       const byType = Object.entries(tally((q) => QTYPE_NAME[q.problem_type] ?? "기타")).sort((a, b) => b[1] - a[1]);
-      const okN = P.filter(hasAnswer).length, warnN = P.filter((q) => ["conflict", "uncertain"].includes(q.answer_status)).length;
+      const warnN = P.filter((q) => ["conflict", "uncertain"].includes(q.answer_status)).length;
+      const okN = P.filter((q) => hasAnswer(q) && q.answer_status !== "conflict").length; // 정답표와 다른 문항은 '확인 필요' 쪽에만 센다
       const noneN = total - okN - warnN;
       const fig = P.filter((q) => q.needs_figure).length;
       const avg = P.reduce((a, q) => a + q.difficulty, 0) / total;
@@ -3047,13 +3308,29 @@
       if (el("[data-ws-upload]")) return uploadSheet(id, load);
       if ((x = el("[data-ws-menu]"))) { e.stopPropagation(); return fileMenu(x, x.dataset.wsMenu); }
       if ((x = el("[data-ws-retry]"))) { e.stopPropagation(); return retryMaterial(x.dataset.wsRetry, x); }
-      if ((x = el("[data-ws-sel]"))) { st.sel = x.dataset.wsSel; st.open.clear(); drawFiles(); drawSheet(); icons(); if (st.view === "erd") requestAnimationFrame(drawErdLines); return; }
-      if ((x = el("[data-ws-view]"))) { st.view = x.dataset.wsView; drawSheet(); icons(); if (st.view === "erd") requestAnimationFrame(drawErdLines); return; }
+      if ((x = el("[data-ws-sel]"))) { st.sel = x.dataset.wsSel; st.cur = null; st.open.clear(); drawFiles(); drawSheet(); icons(); return; }
+      if ((x = el("[data-ws-view]"))) { st.view = x.dataset.wsView; drawSheet(); drawStrip(); icons(); if (x.closest("#ws-strip")) $("#ws-sheet")?.scrollIntoView({ block: "start", behavior: "smooth" }); return; }
+      if ((x = el("[data-kv-q]"))) return pickQ(x.dataset.kvQ);
+      if ((x = el("[data-kv-step]"))) return stepQ(Number(x.dataset.kvStep));
+      if ((x = el("[data-kv-open]"))) { st.view = "review"; return pickQ(x.dataset.kvOpen); }
+      if ((x = el("[data-kc-more]"))) { const k = x.dataset.kcMore; st.open.has(k) ? st.open.delete(k) : st.open.add(k); drawSheet(); icons(); return; }
+      if (el("[data-kv-erd]")) return openErd();
+      if ((x = el("[data-orig]"))) return openOriginal(x.dataset.orig, x.dataset.page);
+      if ((x = el("[data-kv-confirm]"))) {
+        const q = data.problems.find((y) => y.id === x.dataset.kvConfirm);
+        x.disabled = true;
+        try { await Store.editProblem(q.material_id, q.id, { manual_answer: q.answer }); toast(`${q.number ?? ""}번 정답을 확정했어요`); } catch (err) { toast(err.message); }
+        return load();
+      }
       if ((x = el("[data-ws-row]"))) { const k = x.dataset.wsRow; st.open.has(k) ? st.open.delete(k) : st.open.add(k); drawSheet(); icons(); return; }
       if ((x = el("[data-attach-answer]"))) return uploadAnswerFile(id, x.dataset.attachAnswer, load);
       if ((x = el("[data-erd-ans]"))) return editAnswer(x.dataset.erdAns);
       if ((x = el("[data-erd-num]"))) return editNumber(x.dataset.erdNum);
-      if ((x = el("[data-ak-make]"))) { x.disabled = true; return makeAnswerKey(x.dataset.akMake).catch((err) => { toast(err.message); load(); }); }
+      if ((x = el("[data-ak-make]"))) {
+        x.disabled = true;
+        try { await Store.startAnswerKey(x.dataset.akMake); toast("정답지를 만들기 시작했어요. 문항 수에 따라 1~3분 걸려요"); } catch (err) { toast(err.message); }
+        return load();
+      }
       if (el("[data-exam]")) return examOptions();
       if ((x = el("[data-level]"))) { $$("#gen-level [data-level]").forEach((b) => b.classList.toggle("on", b === x)); return; }
       if (el("#gen-go")) {
@@ -3071,13 +3348,15 @@
       }
     };
     view.onkeydown = (e) => {
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && ["review", "compare"].includes(st.view) && !e.target.closest("input, textarea, select, [contenteditable]")) {
+        e.preventDefault();
+        return stepQ(e.key === "ArrowDown" ? 1 : -1);
+      }
       if (e.key !== "Enter" && e.key !== " ") return;
       const t = e.target.closest("[data-ws-sel], [data-ws-row]");
       if (t && !e.target.closest("button")) { e.preventDefault(); t.click(); }
     };
     if (openExam) { history.replaceState(null, "", `#/project/${id}`); openExamOnLoad = true; }
-    const ro = new ResizeObserver(() => { if (st.view === "erd" && here()) drawErdLines(); });
-    ro.observe($("#ws-sheet"));
     load();
     bindBooks(id, here);
   }
@@ -5091,8 +5370,11 @@
             <div class="ak-answer"><span>정답</span><b data-math>${esc(akLabel(it))}</b>
               ${it.status === "conflict" ? `<small data-math>시험지 정답 ${esc(akLabel(it, it.sheet_answer))} · AI 풀이 ${esc(akLabel(it, it.ai_answer))}</small>` : ""}
               ${note && tone !== "ok" ? `<small>${esc(note)}</small>` : ""}</div>
-            ${it.sheet_explanation ? `<div class="ak-solution ak-sheet-sol"><span>정답 파일 해설</span>${it.sheet_explanation.split(/\n+/).filter(Boolean).map((l) => `<p data-math>${esc(l)}</p>`).join("")}</div>` : ""}
-            ${it.solution ? `<div class="ak-solution"><span>${it.sheet_explanation ? "AI 해설" : "해설"}</span>${it.solution.split(/\n+/).filter(Boolean).map((l) => `<p data-math>${esc(l)}</p>`).join("")}</div>` : ""}
+            ${it.concept ? `<div class="ak-concept"><i data-lucide="lightbulb"></i><span data-math>${esc(it.concept)}</span></div>` : ""}
+            ${it.sheet_explanation ? `<div class="ak-solution ak-sheet-sol"><span>정답 파일 해설</span>${solHTML(it.sheet_explanation)}</div>` : ""}
+            ${it.solution ? `<div class="ak-solution"><span>${it.sheet_explanation ? "AI 해설" : "해설"}</span>${solHTML(it.solution)}</div>` : ""}
+            ${it.pitfalls?.length ? `<div class="ak-pit"><span><i data-lucide="triangle-alert"></i>자주 하는 실수</span><ul>${it.pitfalls.map((x) => `<li data-math>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+            ${it.book_refs?.length ? `<p class="ak-refs"><i data-lucide="book-open"></i>교재 근거 · ${esc(it.book_refs.map((r) => `교재 ${r}`).join(", "))}</p>` : ""}
           </article>`;
         }).join("")}</div>` : ""}`;
     icons();

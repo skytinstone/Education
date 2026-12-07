@@ -40,7 +40,10 @@ CIRCLED = {c: str(i) for i, c in enumerate("①②③④⑤⑥⑦⑧⑨", 1)}
 class Solved(BaseModel):
     idx: int = Field(description="문항 번호표의 idx")
     answer: str = Field(description="객관식이면 보기 번호(1부터)만, 그 외에는 답만 (단위·설명 없이)")
-    solution: str = Field(description="해요체 단계별 해설. 단계마다 줄을 바꾸고 '1) …' 처럼 번호를 붙인다. 수식은 $...$ (LaTeX)")
+    solution: str = Field(description="해요체 자세한 해설. [핵심 개념] [주어진 조건] [풀이] [검산] [정답] 머리말 순서, 풀이는 '1) …' 단계마다 줄바꿈. 수식은 $...$ (LaTeX)")
+    concept: str = Field(default="", description="핵심 개념·공식 한 줄")
+    pitfalls: list[str] = Field(default_factory=list, description="자주 하는 실수 1~3개")
+    book_refs: list[str] = Field(default_factory=list, description="근거가 된 교재 쪽 (발췌 표기 그대로, 예: p.874). 없으면 비움")
 
 
 class SolveBatch(BaseModel):
@@ -173,16 +176,20 @@ def build(material_id: uuid.UUID, open_session: Callable[[], AbstractContextMana
         file = Attachment(data=path.read_bytes(), mime=material.content_type, filename=material.filename) if path.exists() else None
 
         chunks = [problems[i:i + BATCH] for i in range(0, len(problems), BATCH)]
+        # 교재 발췌는 묶음마다 미리 찾아 둔다 (DB 세션은 스레드 사이에서 나눠 쓰지 않는다)
+        books = _book_context(db, material, chunks)
 
         def run(chunk):
             texts = [_question_text(i, p) for i, p in enumerate(chunk, 1)]
+            ctx = books.get(id(chunk), "")
+            prompt = "\n\n".join(texts) + (f"\n\n---\n교재 발췌 (근거로 인용할 때 [교재 p.N] 의 p.N 을 그대로 쓴다):\n{ctx}" if ctx else "")
             unsure = [i for i, p in enumerate(chunk, 1) if not rows[p.id].sheet_answer]
             files = [file] if file and any((p.generation_meta or {}).get("needs_figure") for p in chunk) else None
             out = {"solve": None, "check": None, "errors": []}
             try:
                 out["solve"] = llm.structured(model=s.openai_model_generate, effort=s.openai_effort_generate,
-                                              instructions=SOLVE_INSTRUCTIONS, prompt="\n\n".join(texts),
-                                              schema=SolveBatch, max_output_tokens=32000, files=files)
+                                              instructions=SOLVE_INSTRUCTIONS, prompt=prompt,
+                                              schema=SolveBatch, max_output_tokens=48000, files=files)
             except LLMError as e:
                 out["errors"].append(("answer_key", str(e)))
                 return out
@@ -220,6 +227,24 @@ def build(material_id: uuid.UUID, open_session: Callable[[], AbstractContextMana
         db.commit()
 
 
+def _book_context(db: Session, material: m.Material, chunks: list[list[m.Problem]]) -> dict[int, str]:
+    """묶음마다 문항 본문으로 내 교재를 찾아 발췌를 만든다. 교재가 없거나 실패하면 빈 dict — 정답지는 그대로 만든다."""
+    from education.services import textbooks  # 순환 import 방지
+    user, project = db.get(m.User, material.user_id), db.get(m.Project, material.project_id)
+    if user is None:
+        return {}
+    out = {}
+    for chunk in chunks:
+        query = "\n".join(p.stem[:400] for p in chunk)
+        ctx = textbooks.context_for(db, user, project, query, k=4, total=6000)
+        if ctx:
+            out[id(chunk)] = ctx
+    return out
+
+
+_REF = re.compile(r"p\.\s?[\w\-]{1,12}")
+
+
 def _apply(p: m.Problem, row: m.ProblemAnswer, solved: Solved | None, checked: Checked | None) -> None:
     if solved is None:
         if not row.ai_answer:
@@ -227,7 +252,10 @@ def _apply(p: m.Problem, row: m.ProblemAnswer, solved: Solved | None, checked: C
         refresh(p, row)
         return
     row.ai_answer = normalize(p, solved.answer)
-    row.ai_solution = solved.solution.strip()[:6000] or None
+    row.ai_solution = solved.solution.strip()[:12000] or None
+    refs = [r.group(0).replace(" ", "") for r in (_REF.search(x) for x in solved.book_refs) if r]
+    row.ai_meta = {"concept": solved.concept.strip()[:300], "pitfalls": [x.strip()[:300] for x in solved.pitfalls if x.strip()][:3],
+                   "book_refs": list(dict.fromkeys(refs))[:4]}
     row.check_answer = normalize(p, checked.answer) if checked else None
     refresh(p, row)
 
@@ -294,6 +322,12 @@ def unmap_answer_sheet(db: Session, sheet: m.Material) -> None:
 
 
 # ---------- 화면 ----------
+def meta_of(row: m.ProblemAnswer | None) -> dict:
+    """해설 곁에 보여 줄 핵심 개념 · 자주 하는 실수 · 교재 근거 (예전 정답지는 비어 있다)."""
+    meta = (row.ai_meta if row else None) or {}
+    return {"concept": meta.get("concept") or "", "pitfalls": meta.get("pitfalls") or [], "book_refs": meta.get("book_refs") or []}
+
+
 def view(db: Session, material: m.Material) -> dict:
     """정답지 화면에 보낼 내용."""
     items, counts = [], {"manual": 0, "sheet": 0, "confirmed": 0, "verified": 0, "conflict": 0, "uncertain": 0, "failed": 0, "none": 0}
@@ -310,6 +344,7 @@ def view(db: Session, material: m.Material) -> dict:
             "needs_figure": bool((p.generation_meta or {}).get("needs_figure")), "page": (p.generation_meta or {}).get("page"),
             "manual": bool(row and row.manual_answer),
             "solution": row.ai_solution if row else None, "concept_ids": p.concept_ids,
+            **meta_of(row),
         })
     sheet = db.scalar(select(m.Material).where(m.Material.answer_for_id == material.id))
     return {"material": {"id": str(material.id), "filename": material.filename, "kind": material.kind,

@@ -398,6 +398,7 @@ class ProblemAnswer(Base):
     sheet_material_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("materials.id", ondelete="SET NULL"), index=True)
     ai_answer: Mapped[str | None] = mapped_column(String(200))
     ai_solution: Mapped[str | None] = mapped_column(Text)
+    ai_meta: Mapped[dict | None] = mapped_column(JSONB)  # {concept, check, pitfalls[], book_refs[]} — 해설 곁에 보여 줄 것
     check_answer: Mapped[str | None] = mapped_column(String(200))
     # 사용자가 매핑 화면에서 직접 고친 정답 — 다른 모든 출처보다 우선 (비우면 원래 계산으로 돌아감)
     manual_answer: Mapped[str | None] = mapped_column(String(200))

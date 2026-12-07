@@ -249,3 +249,31 @@ def test_original_file_is_owner_only(client, auth, new_user, monkeypatch, backgr
     r = client.get(f"/api/materials/{mid}/file", headers=auth)
     assert r.status_code == 200 and r.headers["content-type"] == "image/png"
     assert client.get(f"/api/materials/{mid}/file", headers=new_user()).status_code == 404
+
+
+def test_answer_key_detail_fields(client, auth, monkeypatch, background_db):
+    """해설 곁의 핵심 개념 · 자주 하는 실수 · 교재 근거가 정답지와 작업 공간에 실린다 (쪽 표기는 p.N 만 남긴다)."""
+    pid, mid = setup_material(client, auth, monkeypatch)
+    llm = QueueLLM(
+        SolveBatch=[SolveBatch(items=[
+            Solved(idx=1, answer="3", solution="[핵심 개념] 로그\n[풀이]\n1) 풀이", concept="로그의 성질",
+                   pitfalls=["밑과 진수를 바꿔 씀", " "], book_refs=["교재 p.874", "p. 12", "없음"]),
+            Solved(idx=2, answer="2", solution="1) 풀이"),
+            Solved(idx=3, answer="5", solution="1) 풀이"),
+            Solved(idx=4, answer="1", solution="1) 풀이"),
+        ])],
+        CheckBatch=[CheckBatch(items=[Checked(idx=3, answer="5"), Checked(idx=4, answer="1")])],
+    )
+    monkeypatch.setattr(answer_key, "get_llm", lambda: llm)
+    monkeypatch.setattr(projects_router, "get_llm", lambda: llm)
+    assert client.post(f"/api/materials/{mid}/answer-key", headers=auth).status_code == 202
+
+    items = client.get(f"/api/materials/{mid}/answer-key", headers=auth).json()["items"]
+    assert items[0]["concept"] == "로그의 성질"
+    assert items[0]["pitfalls"] == ["밑과 진수를 바꿔 씀"]
+    assert items[0]["book_refs"] == ["p.874", "p.12"]
+    assert items[1]["concept"] == "" and items[1]["book_refs"] == []
+
+    ws = client.get(f"/api/projects/{pid}/workspace", headers=auth).json()
+    first = next(q for q in ws["problems"] if q["number"] == 1)
+    assert first["book_refs"] == ["p.874", "p.12"]
