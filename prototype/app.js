@@ -2785,6 +2785,7 @@
               ${m.answer_key_status === "done" ? '<span class="ws-tag ok"><i data-lucide="file-check-2"></i>정답지</span>'
                 : m.answer_key_status === "running" ? '<span class="ws-tag"><i data-lucide="loader" class="spin"></i>정답지 만드는 중</span>' : ""}
               ${m.error ? `<span class="ws-err">${esc(m.error)}</span>` : ""}
+              ${m.status === "failed" ? `<button class="btn-ghost small ws-retry" data-ws-retry="${m.id}"><i data-lucide="rotate-cw"></i>다시 읽기</button>` : ""}
             </span>
             <button class="icon-btn ws-more" data-ws-menu="${m.id}" aria-label="자료 메뉴"><i data-lucide="ellipsis-vertical"></i></button>
           </div>`;
@@ -3014,11 +3015,19 @@
       });
     }
 
+    async function retryMaterial(mid, btn) {
+      if (btn) btn.disabled = true;
+      try { await Store.retryMaterial(mid); toast("올린 파일을 다시 읽어요"); }
+      catch (err) { toast(err.message); }
+      load();
+    }
+
     function fileMenu(anchor, mid) {
       const m = data.materials.find((x) => x.id === mid), af = answerFileOf(mid);
       const ready = m.status === "ready" && m.problem_count;
       openMenu(anchor, [
         { label: m.filename, header: true },
+        m.status === "failed" && { icon: "rotate-cw", label: "다시 읽기", run: () => retryMaterial(mid) },
         ready && { icon: "link-2", label: af ? "정답 파일 바꾸기" : "정답 파일 연결", run: () => uploadAnswerFile(id, mid, load) },
         ready && m.answer_key_status === "done" && { icon: "file-check-2", label: "정답지 보기", run: () => go(`/answer-key/${mid}`) },
         ready && m.answer_key_status !== "running" && { icon: "file-pen-line", label: m.answer_key_status === "done" ? "정답지 다시 만들기" : "정답지 만들기", run: () => makeAnswerKey(mid).catch((err) => { toast(err.message); load(); }) },
@@ -3037,6 +3046,7 @@
       let x;
       if (el("[data-ws-upload]")) return uploadSheet(id, load);
       if ((x = el("[data-ws-menu]"))) { e.stopPropagation(); return fileMenu(x, x.dataset.wsMenu); }
+      if ((x = el("[data-ws-retry]"))) { e.stopPropagation(); return retryMaterial(x.dataset.wsRetry, x); }
       if ((x = el("[data-ws-sel]"))) { st.sel = x.dataset.wsSel; st.open.clear(); drawFiles(); drawSheet(); icons(); if (st.view === "erd") requestAnimationFrame(drawErdLines); return; }
       if ((x = el("[data-ws-view]"))) { st.view = x.dataset.wsView; drawSheet(); icons(); if (st.view === "erd") requestAnimationFrame(drawErdLines); return; }
       if ((x = el("[data-ws-row]"))) { const k = x.dataset.wsRow; st.open.has(k) ? st.open.delete(k) : st.open.add(k); drawSheet(); icons(); return; }

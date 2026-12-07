@@ -1,5 +1,6 @@
 import logging
 from collections import Counter
+from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -200,6 +201,26 @@ def delete_material(material_id: UUID, user: CurrentUser, db: DB) -> Response:
     _remove_material(db, owned(db, m.Material, material_id, user))
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@material_router.post("/{material_id}/retry", status_code=status.HTTP_202_ACCEPTED)
+def retry_material(material_id: UUID, user: CurrentUser, db: DB, background: BackgroundTasks,
+                   open_session=Depends(session_factory)) -> MaterialOut:
+    """읽지 못한 자료(실패 · 서버 재시작으로 멈춤)를 올린 파일 그대로 다시 분석한다."""
+    material = owned(db, m.Material, material_id, user)
+    jobs.heal(db, material)  # 오래 멈춘 '읽는 중' 이면 먼저 실패로
+    if material.status != "failed":
+        raise HTTPException(status.HTTP_409_CONFLICT, "읽지 못한 자료만 다시 읽을 수 있어요")
+    if not (materials.UPLOAD_DIR / material.storage_path).exists():
+        raise HTTPException(status.HTTP_410_GONE, "원본 파일이 없어요. 자료를 지우고 다시 올려 주세요")
+    if get_llm() is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "지금은 AI 를 쓸 수 없어요")
+    quota.check(db, user)
+    material.status, material.error, material.problem_count = "uploaded", None, 0
+    material.extract_started_at = datetime.now(timezone.utc)
+    db.commit()
+    background.add_task(materials.process, material.id, open_session)
+    return MaterialOut.model_validate(material)
 
 
 # ---------- 매핑 편집 (ERD) · 원본 파일 ----------

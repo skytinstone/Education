@@ -1800,3 +1800,9 @@ form.listening .voice-meter { display: none !important; }
   .sn-actions, .sn-page .ak-back, .sidebar, .topbar { display: none !important; }
   .sn-box, .sn-sec { box-shadow: none; border: 1px solid #ddd; }
 }
+
+/* ---------- 작은 보조 버튼 · 기출 다시 읽기 ---------- */
+.btn-ghost.small { height: 28px; padding: 0 10px; font-size: 12.5px; gap: 5px; border-radius: 8px; }
+.btn-ghost.small svg { width: 14px; height: 14px; }
+.ws-retry { align-self: flex-start; margin-top: 4px; }
+.tb-status.bad .btn-ghost.small { align-self: flex-start; color: var(--ink); }
