@@ -21,7 +21,7 @@ RESTARTED = "작업이 중간에 멈췄어요 (서버가 다시 시작됐을 수
 def heal(db: Session, material: m.Material) -> bool:
     """멈춘 작업이면 실패로 바꾸고 True."""
     now, changed = datetime.now(timezone.utc), False
-    if material.status in ("uploaded", "extracting") and now - material.created_at > EXTRACT_LIMIT:
+    if material.status in ("uploaded", "extracting") and now - (material.extract_started_at or material.created_at) > EXTRACT_LIMIT:
         material.status, material.error = "failed", RESTARTED
         changed = True
     started = material.answer_key_started_at or material.created_at

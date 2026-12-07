@@ -226,3 +226,48 @@ def test_sync_shape_and_answer_reveal(client, auth):
     log = next(p for p in data["problems"] if p["id"] == "pb_log")
     assert log["answer"] == "3" and data["attempts"][0]["correct"] is False
     assert isinstance(data["attempts"][0]["at"], int)  # epoch 밀리초
+
+
+def test_failed_material_can_be_read_again(client, auth, db, monkeypatch, background_db):
+    """읽지 못한 자료(AI 실패 · 서버 재시작으로 멈춤)는 올린 파일 그대로 '다시 읽기'."""
+    from datetime import datetime, timedelta, timezone
+
+    from education.services.llm import LLMError
+
+    class Broken:
+        def structured(self, **kw):
+            raise LLMError("잠시 오류")
+
+    monkeypatch.setattr(materials, "get_llm", lambda: Broken())
+    pid = make_project(client, auth)
+    mid = upload(client, auth, pid).json()["id"]
+    got = next(x for x in client.get(f"/api/projects/{pid}/materials", headers=auth).json() if x["id"] == mid)
+    assert got["status"] == "failed"
+    row = db.get(m.Material, mid)
+
+    llm = QueueLLM(Extraction=[Extraction(problems=[extracted()])])
+    monkeypatch.setattr(materials, "get_llm", lambda: llm)
+    monkeypatch.setattr(projects_router, "get_llm", lambda: llm)
+    r = client.post(f"/api/materials/{mid}/retry", headers=auth)
+    assert r.status_code == 202, r.text
+    got = next(x for x in client.get(f"/api/projects/{pid}/materials", headers=auth).json() if x["id"] == mid)
+    assert got["status"] == "ready" and got["problem_count"] == 1 and got["error"] is None
+    assert client.post(f"/api/materials/{mid}/retry", headers=auth).status_code == 409  # 이미 읽은 자료
+
+    # 오래전에 올렸어도 다시 시작한 때를 기준으로 멈춤을 판단한다 (바로 '멈췄어요' 로 돌아가지 않게)
+    row.created_at = datetime.now(timezone.utc) - timedelta(days=3)
+    row.status, row.extract_started_at = "extracting", datetime.now(timezone.utc)
+    db.commit()
+    from education.services import jobs
+    assert jobs.heal(db, row) is False and row.status == "extracting"
+    row.extract_started_at = datetime.now(timezone.utc) - timedelta(hours=1)
+    assert jobs.heal(db, row) is True and row.status == "failed"
+
+
+def test_retry_needs_owner_and_original_file(client, auth, new_user, db, monkeypatch, background_db, tmp_path):
+    monkeypatch.setattr(materials, "get_llm", lambda: None)
+    pid = make_project(client, auth)
+    mid = upload(client, auth, pid).json()["id"]
+    assert client.post(f"/api/materials/{mid}/retry", headers=new_user()).status_code == 404
+    (materials.UPLOAD_DIR / db.get(m.Material, mid).storage_path).unlink()
+    assert client.post(f"/api/materials/{mid}/retry", headers=auth).status_code == 410

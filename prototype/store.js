@@ -743,6 +743,8 @@ const Store = (() => {
       return api(`/projects/${projectId}/materials`, { method: "POST", form });
     },
     deleteMaterial: (id) => api(`/materials/${id}`, { method: "DELETE" }),
+    // 읽지 못한 자료를 올린 파일 그대로 다시 분석
+    retryMaterial: (id) => api(`/materials/${id}/retry`, { method: "POST" }),
     // 정답지 — 만들기 시작(백그라운드) / 정답·해설 보기
     startAnswerKey: (id) => api(`/materials/${id}/answer-key`, { method: "POST" }),
     answerKey: (id) => api(`/materials/${id}/answer-key`),

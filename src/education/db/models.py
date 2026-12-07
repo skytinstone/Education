@@ -398,6 +398,7 @@ class ProblemAnswer(Base):
     sheet_material_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("materials.id", ondelete="SET NULL"), index=True)
     ai_answer: Mapped[str | None] = mapped_column(String(200))
     ai_solution: Mapped[str | None] = mapped_column(Text)
+    ai_meta: Mapped[dict | None] = mapped_column(JSONB)  # {concept, check, pitfalls[], book_refs[]} — 해설 곁에 보여 줄 것
     check_answer: Mapped[str | None] = mapped_column(String(200))
     # 사용자가 매핑 화면에서 직접 고친 정답 — 다른 모든 출처보다 우선 (비우면 원래 계산으로 돌아감)
     manual_answer: Mapped[str | None] = mapped_column(String(200))
@@ -466,6 +467,7 @@ class Material(Base):
     answer_key_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     answer_key_done: Mapped[int] = mapped_column(server_default="0")  # 진행률: 풀이를 마친 문항 수
     answer_key_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # 오래 멈춘 작업을 가려내는 데 씀
+    extract_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # '다시 읽기' 로 분석을 다시 시작한 때
     created_at: Mapped[datetime] = created_at()
 
     __table_args__ = (CheckConstraint("status IN ('uploaded', 'extracting', 'ready', 'failed')", name="material_status"),
