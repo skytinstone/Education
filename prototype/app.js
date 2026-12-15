@@ -3853,42 +3853,24 @@
         <a class="ak-back" href="#/project/${projectId}"><i data-lucide="arrow-left"></i>${esc(p.name)}</a>
         <header class="sn-head">
           <div>
-            <span class="sn-kicker"><i data-lucide="notebook-pen"></i>기출 공식 요약 노트</span>
-            <h1>${esc(c?.title ?? p.name)}</h1>
+            <h1>기출 공식 요약 노트</h1>
             <p>${bookName ? `교재 <b>${esc(bookName)}</b>` : "다 읽은 교재가 아직 없어요"}${note ? ` · ${relTime(Date.parse(note.created_at))} 만듦` : ""}</p>
           </div>
           <div class="sn-actions">
-            ${note ? '<button class="btn-ghost" data-sn-print><i data-lucide="printer"></i>인쇄</button>' : ""}
+            ${note ? `<button class="btn-ghost" data-print><i data-lucide="printer"></i>인쇄</button>
+            <button class="btn-ghost" data-pdf="${esc(`${p.name} 요약 노트`)}" data-pdf-target=".sn-sheets"><i data-lucide="file-down"></i>PDF 저장</button>` : ""}
             <button class="btn-primary" data-sn-make ${ready.length ? "" : "disabled"}><i data-lucide="${note ? "refresh-cw" : "sparkles"}"></i>${note ? "다시 만들기" : "요약 노트 만들기"}</button>
           </div>
         </header>
         ${!c ? `<div class="ws-empty sn-empty"><i data-lucide="notebook-pen"></i><b>${ready.length ? "아직 만든 요약 노트가 없어요" : "교재를 먼저 올려 주세요"}</b>
           <span>${ready.length ? "올린 기출이 묻는 개념을 자주 나온 순서로 골라, 교재에서 공식·조건·쪽 번호를 찾아 정리해요. 다른 AI가 공식과 쪽 번호를 한 번 더 검증해요 (1~2분)"
             : "프로젝트 화면 왼쪽 '교재' 칸에서 PDF를 올리고, 다 읽으면 만들 수 있어요"}</span></div>` : `
-        ${c.overview ? `<p class="sn-overview" data-math>${esc(c.overview)}</p>` : ""}
-        ${c.must_memorize?.length ? `<section class="sn-box sn-memo"><h2><i data-lucide="brain"></i>시험 전에 꼭 외울 것</h2>
-          <ul>${c.must_memorize.map((x) => `<li data-math>${esc(x)}</li>`).join("")}</ul></section>` : ""}
-        ${c.sections.map((s, i) => `
-          <section class="sn-sec">
-            <h2><span>${i + 1}</span>${esc(s.title)}${s.pages?.length ? `<small>${s.pages.map(esc).join(" · ")}</small>` : ""}</h2>
-            <p data-math>${esc(s.summary)}</p>
-            ${s.formulas?.length ? `<div class="sn-formulas">${s.formulas.map((f) => `
-              <div class="sn-f">
-                <div class="sn-f-top"><b>${esc(f.name)}</b>${f.page ? `<small>교재 ${esc(f.page)}</small>` : ""}</div>
-                <div class="sn-f-eq" data-math>${esc(f.latex)}</div>
-                <p data-math>${esc(f.meaning)}</p>
-                ${f.conditions ? `<p class="sn-cond" data-math><i data-lucide="info"></i>${esc(f.conditions)}</p>` : ""}
-              </div>`).join("")}</div>` : ""}
-            ${s.key_points?.length ? `<ul class="sn-points">${s.key_points.map((x) => `<li data-math>${esc(x)}</li>`).join("")}</ul>` : ""}
-            ${s.exam_links?.length ? `<div class="sn-links"><span><i data-lucide="file-text"></i>기출에서</span>${s.exam_links.map((x) => `<p data-math>${esc(x)}</p>`).join("")}</div>` : ""}
-          </section>`).join("")}
-        ${c.pitfalls?.length ? `<section class="sn-box sn-pit"><h2><i data-lucide="triangle-alert"></i>실수하기 쉬운 점</h2>
-          <ul>${c.pitfalls.map((x) => `<li data-math>${esc(x)}</li>`).join("")}</ul></section>` : ""}
+        <div class="sn-sheets"></div>
         <p class="mini sn-foot">${c.removed ? `검증에서 틀렸다고 지적된 항목 ${c.removed}개는 뺐어요. ` : ""}교재 쪽 번호는 책에 인쇄된 번호예요. AI가 만든 노트라 시험 전 교재와 한 번 맞춰 보세요.</p>`}
       </section>`;
+    if (c) SummaryNote.mount($(".sn-sheets", view), { content: c, book: bookName, esc, draw: icons, made: new Date(note.created_at).toLocaleDateString("ko-KR") });
     icons();
     view.onclick = async (e) => {
-      if (e.target.closest("[data-sn-print]")) return window.print();
       const btn = e.target.closest("[data-sn-make]");
       if (!btn) return;
       btn.disabled = true;
@@ -6098,6 +6080,26 @@
     document.head.append(sc);
   });
   const loadPdfLib = () => (pdfLib ??= Promise.all(PDF_LIBS.map(loadPdfScript)).catch((err) => { pdfLib = null; throw err; }));
+  // KaTeX 의 절댓값·행렬식 세로줄, 근호는 em 크기의 svg 라 html2canvas 가 일부만 그린다 — 실제 크기(px)의 그림으로 바꿔 준다
+  const fixMathSvg = async (doc) => {
+    await Promise.all([...doc.querySelectorAll(".katex svg")].map((s) => {
+      const r = s.getBoundingClientRect();
+      if (!r.width || !r.height) return null;
+      const copy = s.cloneNode(true), img = doc.createElement("img");
+      copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      copy.setAttribute("width", r.width);
+      copy.setAttribute("height", r.height);
+      copy.setAttribute("fill", doc.defaultView.getComputedStyle(s).color);
+      copy.removeAttribute("style");
+      img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`;
+      img.style.cssText = `position:absolute;left:0;top:0;display:block;max-width:none;width:${r.width}px;height:${r.height}px`;
+      s.replaceWith(img);
+      const now = img.getBoundingClientRect(); // 원래 자리로
+      img.style.left = `${r.left - now.left}px`;
+      img.style.top = `${r.top - now.top}px`;
+      return img.decode().catch(() => null);
+    }));
+  };
   async function savePdf(btn) {
     const target = btn.dataset.pdfTarget ? $(btn.dataset.pdfTarget) : view;
     if (!target || btn.disabled) return;
@@ -6117,6 +6119,18 @@
       icons();
       document.body.classList.add("pdf-capture");
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const sheets = $$(".a4-sheet", target); // 이미 A4 로 나눈 화면(요약 노트)은 한 장씩 그대로 담는다
+      if (sheets.length) {
+        const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
+        for (const [i, el] of sheets.entries()) {
+          const page = await window.html2canvas(el, { scale: 2.5, useCORS: true, backgroundColor: "#ffffff", onclone: fixMathSvg });
+          if (i) pdf.addPage();
+          pdf.addImage(page.toDataURL("image/jpeg", 0.93), "JPEG", 0, 0, 210, 297);
+        }
+        pdf.save(name);
+        toast(`PDF 로 저장했어요 · ${name}`);
+        return;
+      }
       const SCALE = 2, box = target.getBoundingClientRect();
       const pos = (el) => { const r = el.getBoundingClientRect(); return [(r.top - box.top) * SCALE, (r.bottom - box.top) * SCALE]; };
       // 자르면 안 되는 덩어리의 위·아래, 새 쪽에서 시작할 곳 (캔버스 픽셀)
@@ -6124,7 +6138,7 @@
       const breaks = $$(PDF_BREAK, target).filter((el) => el.offsetParent).map((el) => pos(el)[0] - 4 * SCALE).filter((t) => t > 0);
       const canvas = await window.html2canvas(target, {
         scale: SCALE, useCORS: true, backgroundColor: "#ffffff",
-        ignoreElements: (el) => el.classList?.contains("pdf-veil"),
+        ignoreElements: (el) => el.classList?.contains("pdf-veil"), onclone: fixMathSvg,
       });
       document.body.classList.remove("pdf-capture");
       const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
