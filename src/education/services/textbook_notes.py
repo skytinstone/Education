@@ -2,11 +2,15 @@
 
 1. 기출 문항을 개념별로 모아 자주 나온 순서로 고른다 (기출이 없으면 학습 범위의 개념)
 2. 개념마다 교재에서 가까운 쪽을 찾아 발췌한다 (services/textbooks.search — 내 교재 안에서만)
-3. 생성 에이전트가 노트를 만들고, 검증 에이전트가 공식·조건·쪽 번호를 발췌와 대조한다. 지적이 있으면 한 번 고쳐 만든다
+3. 생성 에이전트가 노트를 만들고, 검증 에이전트가 공식·조건을 발췌와 대조한다 (쪽 번호는 코드로 확인)
+4. 지적이 있으면 지난 초안에서 그곳만 고쳐 한 번 더 검증하고, 그래도 남은 지적은 그 항목만 뺀다 — 하나 때문에 노트 전체를 버리지 않는다
 """
 
 from __future__ import annotations
 
+import json
+import logging
+import re
 import uuid
 from collections import Counter
 
@@ -24,6 +28,9 @@ from education.services.llm import LLM, LLMError
 INSTRUCTIONS = prompts.text("textbook.summary_instructions")
 VERIFIER_INSTRUCTIONS = prompts.text("textbook.summary_verifier_instructions")
 MAX_TOPICS = 8
+ROUNDS = 2  # 검증을 마친 횟수 (첫 초안 + 고친 초안)
+MAX_TRIES = 3  # AI 호출이 실패하면 한 번 더
+log = logging.getLogger(__name__)
 PAGES_PER_TOPIC = 3
 
 
@@ -52,9 +59,13 @@ class SummaryNote(BaseModel):
     pitfalls: list[str] = Field(description="기출에서 실수하기 쉬운 점")
 
 
+class Issue(BaseModel):
+    target: str = Field(description="틀린 항목의 id 그대로 (예: 'S2.F1')")
+    problem: str = Field(description="무엇이 틀렸고 어떻게 고쳐야 하는지")
+
+
 class SummaryVerdict(BaseModel):
-    accurate: bool = Field(description="공식·정의·조건·쪽 번호에 틀린 것이 없으면 true")
-    issues: list[str] = Field(description="발견한 오류 (틀린 공식, 빠진 조건, 발췌에 없는 쪽 번호 등)")
+    issues: list[Issue] = Field(description="틀린 항목마다 하나씩 (틀린 공식·정의·기호 뜻, 빠진 조건). 없으면 빈 목록")
 
 
 class SummaryError(Exception):
@@ -96,6 +107,65 @@ def spread(db: Session, books: list[m.Textbook], n: int = 24) -> list[textbooks.
     return out
 
 
+# ---------- 항목 id — 검증자가 어디가 틀렸는지 짚고, 그곳만 고치거나 뺀다 ----------
+PARTS = {"F": "formulas", "K": "key_points", "E": "exam_links"}  # S2.F1 = 2번 단원의 1번 공식
+TOPS = {"M": "must_memorize", "P": "pitfalls"}  # M3 = 외울 것 3번
+
+
+def labeled(note: SummaryNote) -> str:
+    """항목마다 id 를 붙인 노트 (검증·수정 프롬프트용)."""
+    def ids(prefix: str, items: list) -> dict:
+        return {f"{prefix}{i}": x.model_dump() if isinstance(x, BaseModel) else x for i, x in enumerate(items, 1)}
+    out: dict = {"title": note.title, "O": note.overview}
+    for i, s in enumerate(note.sections, 1):
+        out[f"S{i}"] = {"title": s.title, "summary": s.summary,
+                        **{name: ids(f"S{i}.{k}", getattr(s, name)) for k, name in PARTS.items()}}
+    out |= {name: ids(k, getattr(note, name)) for k, name in TOPS.items()}
+    return json.dumps(out, ensure_ascii=False, indent=1)
+
+
+def check_pages(note: SummaryNote, source: str) -> None:
+    """발췌에 없는 쪽 번호를 지운다 — 글자 대조라 AI 에게 맡기지 않는다."""
+    given = set(re.findall(r"^\[교재 (p\.[^\]]+)\]$", source, re.M))
+
+    def ok(page: str | None) -> str | None:
+        found = re.search(r"p\.\s*([^\s,\]]+)", page or "")
+        cite = f"p.{found[1]}" if found else None
+        return cite if cite in given else None
+    for s in note.sections:
+        s.pages = list(dict.fromkeys(x for x in map(ok, s.pages) if x))
+        for f in s.formulas:
+            f.page = ok(f.page)
+
+
+def prune(note: SummaryNote, issues: list[Issue]) -> tuple[SummaryNote, int] | None:
+    """지적된 항목만 뺀 노트와 뺀 개수. 어디인지 알 수 없는 지적이 있거나 남는 단원이 없으면 None."""
+    out = note.model_copy(deep=True)
+    drop: set[tuple] = set()
+    for x in issues:
+        t = x.target.strip().strip("[]").upper()
+        if t == "O":
+            drop.add(("O",))
+        elif (g := re.fullmatch(r"S(\d+)(?:\.([FKE])(\d+))?", t)) and 1 <= int(g[1]) <= len(note.sections):
+            s = int(g[1]) - 1
+            if g[2] and not 1 <= int(g[3]) <= len(getattr(note.sections[s], PARTS[g[2]])):
+                return None
+            drop.add(("S", s, g[2], int(g[3]) - 1) if g[2] else ("S", s))
+        elif (g := re.fullmatch(r"([MP])(\d+)", t)) and 1 <= int(g[2]) <= len(getattr(note, TOPS[g[1]])):
+            drop.add((g[1], int(g[2]) - 1))
+        else:
+            return None
+    if ("O",) in drop:
+        out.overview = ""
+    for k, name in TOPS.items():
+        setattr(out, name, [x for i, x in enumerate(getattr(note, name)) if (k, i) not in drop])
+    for si, s in enumerate(out.sections):
+        for k, name in PARTS.items():
+            setattr(s, name, [x for i, x in enumerate(getattr(s, name)) if ("S", si, k, i) not in drop])
+    out.sections = [s for i, s in enumerate(out.sections) if ("S", i) not in drop]
+    return (out, len(drop)) if out.sections else None
+
+
 def create(db: Session, llm: LLM, user: m.User, project: m.Project) -> m.TextbookNote:
     books = textbooks.ready_books(db, user, project)
     if not books:
@@ -115,44 +185,55 @@ def create(db: Session, llm: LLM, user: m.User, project: m.Project) -> m.Textboo
     if not hits:
         raise SummaryError("교재에서 읽은 글자가 없어요. 교재를 다시 올려 주세요")
     book_titles = ", ".join((b.info or {}).get("title") or b.filename for b in books)
-    source = textbooks.excerpts(hits, max_chars=1800, total=40000)
+    source = textbooks.excerpts(hits, max_chars=3500, total=84000)  # 쪽이 잘리면 아래쪽 공식을 근거 없음으로 보게 된다
     prompt = (f"시험: {project.name}\n교재: {book_titles}\n\n[올린 기출 문항]\n{past_text}\n\n"
               f"[요약할 주제 (자주 나온 순)]\n" + "\n".join(f"- {name}" for _, name, _ in chosen)
               + f"\n\n[교재 발췌]\n{source}")
 
     s = get_settings()
-    note = feedback = None
-    for _ in range(2):
+    draft: SummaryNote | None = None
+    issues: list[Issue] = []
+    result: tuple[SummaryNote, int] | None = None  # 검증을 마친 (노트, 뺀 항목 수)
+    rounds = 0
+    for _ in range(MAX_TRIES):
+        fix = "" if draft is None else (
+            f"\n\n[지난 초안]\n{labeled(draft)}\n\n[검토에서 지적된 오류 — 이 항목만 고치고 나머지는 그대로 둘 것]\n"
+            + "\n".join(f"- {x.target}: {x.problem}" for x in issues))
         try:
             gen = llm.structured(model=s.openai_model_generate, effort=s.openai_effort_generate, instructions=INSTRUCTIONS,
-                                 prompt=prompt + (f"\n\n[지난번 검토에서 지적된 오류 — 반드시 고칠 것]\n{feedback}" if feedback else ""),
-                                 schema=SummaryNote, max_output_tokens=16000)
+                                 prompt=prompt + fix, schema=SummaryNote, max_output_tokens=32000)
             textbooks._log_call(db, "textbook_summary", user.id, gen.usage)
         except LLMError as e:
+            log.warning("요약 노트 생성 실패: %s", e)
             textbooks._log_call(db, "textbook_summary", user.id, model=s.openai_model_generate, error=str(e))
             continue
-        draft = gen.data
-        if not draft.sections:
-            feedback = "sections 가 비어 있음"
+        new = gen.data
+        if not new.sections:
             continue
+        check_pages(new, source)
         try:
             ver = llm.structured(model=s.openai_model_verify, effort=s.openai_effort_verify, instructions=VERIFIER_INSTRUCTIONS,
-                                 prompt=f"[교재 발췌]\n{source}\n\n[요약 노트]\n{draft.model_dump_json(indent=1)}", schema=SummaryVerdict)
+                                 prompt=f"[교재 발췌]\n{source}\n\n[요약 노트]\n{labeled(new)}", schema=SummaryVerdict)
             textbooks._log_call(db, "summary_verify", user.id, ver.usage)
         except LLMError as e:
+            log.warning("요약 노트 검증 실패: %s", e)
             textbooks._log_call(db, "summary_verify", user.id, model=s.openai_model_verify, error=str(e))
             continue
-        if ver.data.accurate and not ver.data.issues:
-            note = draft
+        draft, issues = new, ver.data.issues
+        rounds += 1
+        result = prune(draft, issues) or result  # 고친 초안을 못 쓰게 됐으면 앞서 검증한 것을 쓴다
+        if not issues or rounds == ROUNDS:
             break
-        feedback = "\n".join(f"- {x}" for x in ver.data.issues) or "- 검증자가 오류를 지적함"
-    if note is None:
+        log.info("요약 노트 검증 지적 %d건: %s", len(issues), "; ".join(f"{x.target} {x.problem[:80]}" for x in issues))
+    if result is None:
         db.commit()  # 실패해도 호출 기록(비용)은 남긴다
-        raise SummaryError("요약 노트를 검증까지 마치지 못했어요. 잠시 후 다시 시도해 주세요")
+        raise SummaryError("검증에서 틀린 곳이 많아 노트를 완성하지 못했어요. 다시 만들어 주세요" if rounds else
+                           "AI 응답을 받지 못해 요약 노트를 만들지 못했어요. 잠시 후 다시 시도해 주세요")
+    note, removed = result
 
     meta = {"generate_model": s.openai_model_generate, "verify_model": s.openai_model_verify,
-            "topics": [cid for cid, _, _ in chosen], "pages": [h.cite for h in hits][:60], "fixed": feedback is not None}
-    content = note.model_dump()
+            "topics": [cid for cid, _, _ in chosen], "pages": [h.cite for h in hits][:60], "fixed": rounds > 1, "removed": removed}
+    content = note.model_dump() | {"removed": removed}
     note_id = db.scalar(insert(m.TextbookNote).values(id=uuid.uuid4(), user_id=user.id, project_id=project.id, textbook_id=books[0].id,
                                                       content=content, generation_meta=meta)
                         .on_conflict_do_update(index_elements=["project_id"],

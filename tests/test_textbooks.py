@@ -2,6 +2,7 @@
 
 import io
 import threading
+import uuid
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 
@@ -229,8 +230,8 @@ def test_summary_note_retries_after_verifier_issue(client, auth, db, background_
     note = textbook_notes.SummaryNote(title="기출 공식 요약", overview="역학 위주", sections=[section],
                                       must_memorize=["$p=mv$"], pitfalls=["부호"])
     llm = FakeLLM(SummaryNote=[note, note], SummaryVerdict=[
-        textbook_notes.SummaryVerdict(accurate=False, issues=["조건 빠짐"]),
-        textbook_notes.SummaryVerdict(accurate=True, issues=[])])
+        textbook_notes.SummaryVerdict(issues=[textbook_notes.Issue(target="S1.F1", problem="조건 빠짐")]),
+        textbook_notes.SummaryVerdict(issues=[])])
     monkeypatch.setattr("education.api.routers.textbooks.get_llm", lambda: llm)
     assert client.get(f"/api/projects/{pid}/summary-note", headers=auth).json() is None
 
@@ -238,8 +239,45 @@ def test_summary_note_retries_after_verifier_issue(client, auth, db, background_
     assert r.status_code == 200, r.text
     assert r.json()["content"]["sections"][0]["formulas"][0]["latex"] == "$p=mv$"
     second_prompt = [c[2] for c in llm.calls if c[0] == "SummaryNote"][1]
-    assert "조건 빠짐" in second_prompt and "[교재 p.10" in second_prompt
+    assert "S1.F1: 조건 빠짐" in second_prompt and "[지난 초안]" in second_prompt and "[교재 p.10" in second_prompt
     assert client.get(f"/api/projects/{pid}/summary-note", headers=auth).json()["content"]["title"] == "기출 공식 요약"
+
+
+def summary_draft(**kw):
+    F, S = textbook_notes.Formula, textbook_notes.Section
+    f = [F(name=n, latex=f"${n}$", meaning="", conditions="", page=pg) for n, pg in (("a", "p.101"), ("b", "p.999"))]
+    sec = [S(title=t, summary="", key_points=["k"], formulas=[x.model_copy() for x in f], exam_links=[], pages=["p.101", "p.999"])
+           for t in ("하나", "둘")]
+    return textbook_notes.SummaryNote(**{"title": "t", "overview": "o", "sections": sec, "must_memorize": ["m1", "m2"], "pitfalls": []} | kw)
+
+
+def verdict(*targets):
+    return textbook_notes.SummaryVerdict(issues=[textbook_notes.Issue(target=t, problem="틀림") for t in targets])
+
+
+def test_summary_note_drops_only_flagged_items(client, auth, db, background_db, monkeypatch):
+    """두 번 검증해도 지적이 남으면 노트를 버리지 않고 그 항목만 뺀다. 발췌에 없는 쪽 번호는 지운다."""
+    pid = make_project(client, auth)
+    upload(client, auth, pid, text_pdf(TEXT_PAGES))
+    monkeypatch.setattr("education.services.textbooks.search", lambda *a, **k: [textbooks.Hit(uuid.uuid4(), 1, "101", "글")])
+    llm = FakeLLM(SummaryNote=[summary_draft(), summary_draft()], SummaryVerdict=[verdict("S1.F2"), verdict("S1.F1", "M2")])
+    monkeypatch.setattr("education.api.routers.textbooks.get_llm", lambda: llm)
+    r = client.post(f"/api/projects/{pid}/summary-note", headers=auth)
+    assert r.status_code == 200, r.text
+    c = r.json()["content"]
+    assert [f["name"] for f in c["sections"][0]["formulas"]] == ["b"] and len(c["sections"][1]["formulas"]) == 2
+    assert c["must_memorize"] == ["m1"] and c["removed"] == 2
+    assert c["sections"][0]["pages"] == ["p.101"] and c["sections"][0]["formulas"][0]["page"] is None
+
+
+def test_summary_prune_targets():
+    d = summary_draft()
+    out, n = textbook_notes.prune(d, verdict("S1", "S2.K1", "O", "O").issues)
+    assert [s.title for s in out.sections] == ["둘"] and out.sections[0].key_points == [] and out.overview == "" and n == 3
+    assert len(d.sections) == 2  # 원본은 그대로
+    assert textbook_notes.prune(d, verdict("어딘가").issues) is None  # 어디인지 모르는 지적은 무시하지 않는다
+    assert textbook_notes.prune(d, verdict("S1.F9").issues) is None
+    assert textbook_notes.prune(d, verdict("S1", "S2").issues) is None
 
 
 def test_summary_note_needs_ready_textbook(client, auth, monkeypatch):
