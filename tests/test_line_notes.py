@@ -1,8 +1,10 @@
 """줄노트 — QR 로 연 기기에서 쓴 풀이의 줄별 첨삭 (가짜 LLM, 실제 API 를 부르지 않음)."""
 
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 
 import pytest
+from PIL import Image
 from sqlalchemy import select
 from test_review import FakeLLM, png_data_url
 
@@ -12,7 +14,7 @@ from education.api.routers import line_notes as router
 from education.db import models as m
 from education.services import line_notes, materials
 from education.services.line_notes import HIDE_ANSWER, NoteReview, NoteStep, tidy
-from education.services.llm import LLMError, Usage
+from education.services.llm import Attachment, LLMError, Usage
 
 PID = "pb_subst"
 
@@ -137,3 +139,26 @@ def test_wrong_fix_is_regraded_once(client, auth, monkeypatch):
         raise LLMError("x")
     monkeypatch.setattr(line_notes.math_check, "check", broken)
     assert send(client, ticket).json()["review"]["checked"] is None  # 검산이 안 돼도 첨삭은 나온다
+
+
+def test_typed_solution_is_reviewed_by_line(client, auth, monkeypatch):
+    llm = use(monkeypatch, note_review())
+    body, ticket = opened(client, auth)
+    send(client, ticket)
+    r = client.post("/api/line-note/review", json={"text": "t = x²\ndt = 2x dx\n\n∫e^t dt = e\n\n"}, headers=ticket)
+    assert r.status_code == 200, r.text
+    assert r.json()["rows"] == 4 and r.json()["text"].startswith("t = x²")
+    assert "L2: dt = 2x dx" in llm.calls[1]["prompt"] and llm.calls[1]["files"] is None
+    assert max(s["row_to"] for s in r.json()["review"]["steps"]) == 4  # 글의 줄 수 안으로
+    assert send(client, ticket).json()["text"] is None  # 다시 손으로 쓴 것을 내면 그림이 기준
+    for bad in ({}, {"text": "  "}, {"text": "a", "image": png_data_url(), "rows": 4}, {"text": "a\n" * 61 + "b"}, {"image": png_data_url()}):
+        assert client.post("/api/line-note/review", json=bad, headers=ticket).status_code == 422
+
+
+def test_long_note_is_split_with_one_row_overlap():
+    buf = BytesIO()
+    Image.new("RGB", (100, 400), "white").save(buf, "PNG")  # 한 줄 10px, 40줄
+    img = Attachment(data=buf.getvalue(), mime="image/png")
+    heights = [Image.open(BytesIO(f.data)).height for f in line_notes.pages(img, 40)]
+    assert heights == [160, 160, 100]  # L1~16, L16~31, L31~40
+    assert line_notes.pages(img, 16) == [img]

@@ -535,9 +535,21 @@ class SolutionReviewIn(BaseModel):
 
 
 class LineNoteReviewIn(BaseModel):
-    """줄노트 그림 — 줄 높이가 모두 같고, 여백에 L1, L2 … 줄 번호가 찍혀 있다."""
-    image: str = Field(max_length=5_000_000)
-    rows: int = Field(ge=1, le=30)
+    """손으로 쓴 그림(줄 높이가 모두 같고 여백에 L1, L2 … 가 찍힘)과 줄 수, 또는 직접 입력한 글 중 하나."""
+    image: str | None = Field(default=None, max_length=5_000_000)
+    rows: int | None = Field(default=None, ge=1, le=60)
+    text: str | None = Field(default=None, max_length=4000)
+
+    @model_validator(mode="after")
+    def _one(self) -> "LineNoteReviewIn":
+        if self.text is not None:
+            if self.image is not None or not self.text.strip():
+                raise ValueError("풀이를 먼저 써 주세요")
+            if self.text.rstrip().count("\n") >= 60:
+                raise ValueError("풀이는 60줄까지 쓸 수 있어요")
+        elif self.image is None or self.rows is None:
+            raise ValueError("풀이를 먼저 써 주세요")
+        return self
 
 
 class LineNoteOut(BaseModel):
@@ -547,6 +559,7 @@ class LineNoteOut(BaseModel):
     choices: list[str] | None
     status: Literal["open", "reviewing", "done", "failed"]
     rows: int | None
+    text: str | None  # 직접 입력으로 낸 풀이 (그림으로 냈으면 null)
     review: dict | None  # services/line_notes.py
     error: str | None
     opened_at: datetime | None

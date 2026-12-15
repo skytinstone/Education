@@ -4,10 +4,19 @@
 .ln-mark.correct { --t: var(--ln-correct); background: rgba(22,163,74,.07); }
 .ln-mark.wrong { --t: var(--ln-wrong); background: rgba(225,29,72,.1); box-shadow: inset 0 0 0 1.5px rgba(225,29,72,.45); }
 .ln-mark.carried { --t: var(--ln-carried); background: rgba(217,119,6,.09); }
-.ln-mark button { pointer-events: auto; position: absolute; left: 4px; top: calc(50% / var(--n, 1)); transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; gap: 2px; min-width: 40px;
+.ln-mark button, .ln-line button { pointer-events: auto; position: absolute; left: 4px; top: calc(50% / var(--n, 1)); transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; gap: 2px; min-width: 40px;
   height: 26px; padding: 0 7px; border: 0; border-radius: 999px; background: var(--t); color: #fff; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
 .ln-mark button::before { content: ""; position: absolute; inset: -7px -6px; }
 .ln-mark button [data-lucide] { width: 13px; height: 13px; stroke-width: 2.6; }
+
+/* 직접 입력한 글 */
+.ln-lines { border-radius: 12px; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px rgba(15,23,42,.1); }
+.ln-line { display: flex; gap: 8px; padding: 6px 12px 6px 6px; border-bottom: 1px solid #dbe3f1; line-height: 1.7; min-height: 40px; }
+.ln-line > div { position: relative; flex-shrink: 0; width: 50px; }
+.ln-line p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ln-line.correct { --t: var(--ln-correct); background: rgba(22,163,74,.07); }
+.ln-line.wrong { --t: var(--ln-wrong); background: rgba(225,29,72,.1); }
+.ln-line.carried { --t: var(--ln-carried); background: rgba(217,119,6,.09); }
 
 .ln-review { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; font-size: 15px; line-height: 1.7; }
 .ln-review .correct { --t: var(--ln-correct); }

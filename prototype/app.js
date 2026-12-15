@@ -2117,6 +2117,7 @@
             <span class="kind"><span class="sw"></span>${esc(conceptLabel(p))}${isShort(p) ? ` · ${TYPE_LABEL[ptype(p)] ?? "단답형"}` : ""}</span>
             <span class="stars" title="난이도 ${p.difficulty}">${"★".repeat(p.difficulty)}${"☆".repeat(5 - p.difficulty)}</span>
             <button class="work-btn ${work ? "on" : ""}" data-work="${pid}" title="풀이를 쓰면 AI가 어디서 틀렸는지 알려줘요"><i data-lucide="pencil-line"></i>서술형 풀이</button>
+            <button class="work-btn" data-line-note="${pid}" title="휴대폰·태블릿에 풀고 줄마다 첨삭받기"><i data-lucide="qr-code"></i>줄노트</button>
             <button class="icon-btn save ${saved ? "on" : ""}" data-save="${pid}" title="${saved ? "저장 취소" : "저장"}"><i data-lucide="bookmark"></i></button>
             <button class="icon-btn" data-report="${pid}" title="문제·정답이 이상하면 알려 주세요"><i data-lucide="flag"></i></button>
           </div>
@@ -2386,7 +2387,7 @@
     const { note: n, url, qr_svg } = me.data;
     const done = n.status === "done" && n.review;
     if (done && me.imageAt !== n.submitted_at) {
-      const next = await Store.lineNoteImage(n.id).catch(() => null);
+      const next = n.text == null ? await Store.lineNoteImage(n.id).catch(() => null) : null;
       if (lnote !== me) { if (next) URL.revokeObjectURL(next); return; }
       if (me.image) URL.revokeObjectURL(me.image);
       Object.assign(me, { image: next, imageAt: n.submitted_at, qr: false });
@@ -2403,7 +2404,7 @@
         <div class="ln-code" role="img" aria-label="줄노트를 여는 QR 코드">${qr_svg}</div>
         <div>
           <h3>휴대폰이나 태블릿으로 찍어 주세요</h3>
-          <ol><li>카메라로 QR 을 찍으면 로그인 없이 노트가 열려요.</li><li>한 줄에 한 단계씩 풀이를 써요.</li><li>'풀이 확인'을 누르면 위에서부터 한 단계씩 맞았는지 알려 줘요.</li></ol>
+          <ol><li>카메라로 QR 을 찍으면 로그인 없이 노트가 열려요.</li><li>한 줄에 한 단계씩 풀이를 써요. 펜·손가락으로 쓰거나 글로 입력할 수 있어요.</li><li>'풀이 확인'을 누르면 위에서부터 한 단계씩 맞았는지 알려 줘요.</li></ol>
           <p class="ln-state" aria-live="polite">${state}</p>
           <p class="mini">이 주소로는 이 문제의 노트만 쓸 수 있고 3시간 뒤 닫혀요. <a href="${esc(url)}" target="_blank" rel="noopener">이 기기에서 열기</a></p>
         </div>
@@ -2411,7 +2412,7 @@
     $(".ln-main", me.el).innerHTML = !done ? qr : `
       <div class="ln-bar"><button type="button" class="btn-ghost" data-ln-qr aria-expanded="${me.qr}"><i data-lucide="qr-code"></i>${me.qr ? "QR 접기" : "고쳐 쓰기 (QR)"}</button></div>
       ${me.qr ? qr : ""}
-      <div class="ln-result ${me.image ? "" : "solo"}">${me.image ? `<div class="ln-sheet"><img src="${me.image}" alt="내가 쓴 풀이" />${LineNote.marksHTML(n.review, n.rows)}</div>` : ""}
+      <div class="ln-result ${me.image || n.text != null ? "" : "solo"}">${n.text != null ? LineNote.linesHTML(n.review, n.text) : me.image ? `<div class="ln-sheet"><img src="${me.image}" alt="내가 쓴 풀이" />${LineNote.marksHTML(n.review, n.rows)}</div>` : ""}
         ${LineNote.reviewHTML(n.review)}</div>`;
     icons();
   }
