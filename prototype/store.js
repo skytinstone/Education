@@ -591,6 +591,17 @@ const Store = (() => {
       if (local) return Promise.reject(new Error("서술형 풀이 확인은 로그인한 서버 화면에서 쓸 수 있어요"));
       return api(`/problems/${problemId}/review`, { method: "POST", body });
     },
+    // 줄노트 — 열면 { note, url, qr_svg, expires_at }. 서버 모드에서만
+    openLineNote(problemId) {
+      if (local) return Promise.reject(new Error("줄노트는 로그인한 서버 화면에서 쓸 수 있어요"));
+      return api(`/problems/${problemId}/line-note`, { method: "POST" });
+    },
+    lineNote: (id) => api(`/line-notes/${id}`),
+    async lineNoteImage(id) {
+      const res = await fetch(`/api/line-notes/${id}/image`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+      if (!res.ok) throw new Error("노트 그림을 불러오지 못했어요");
+      return URL.createObjectURL(await res.blob());
+    },
     // 책 검색 (제목·ISBN, 선택 기능 — 서지 정보만) — 로컬 모드에선 빈 목록
     searchBooks(q) {
       return local ? Promise.resolve([]) : api(`/books/search?q=${encodeURIComponent(q)}`);

@@ -583,7 +583,8 @@ a.nav-item { text-decoration: none; }
 .work-btn:hover { background: rgba(15,23,42,.09); }
 .work-btn.on { background: var(--ink); color: #fff; }
 .work { display: grid; gap: 10px; padding: 14px; border-radius: 14px; background: rgba(79,107,255,.04); box-shadow: inset 0 0 0 1px rgba(79,107,255,.18); }
-.work-head { display: flex; align-items: center; gap: 10px; }
+.work-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.work-head b { white-space: nowrap; }
 .work-head b { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; margin-right: auto; }
 .work-head b [data-lucide] { width: 15px; height: 15px; color: var(--accent); }
 .work-type, .work-draw { display: grid; gap: 8px; }
@@ -630,6 +631,31 @@ body.work-full-open { overflow: hidden; }
 .wr-steps small { font-size: 12.5px; color: var(--ink-2); }
 .wr-hint { padding: 8px 10px; border-radius: 10px; background: rgba(79,107,255,.07); }
 .wr-hint b { margin-right: 4px; color: var(--accent); }
+
+/* 줄노트 창 — QR 과 첨삭 (첨삭 표시는 line-note.css) */
+.ak-ask[data-line-note] { margin-left: 0; }
+.ak-actions { flex-wrap: wrap; }
+.ak-actions > * { white-space: nowrap; flex-shrink: 0; }
+.ln-modal { position: fixed; inset: 0; z-index: 310; display: grid; grid-template-rows: minmax(0, 1fr); place-items: center; padding: 16px; background: rgba(15,23,42,.35); }
+.ln-modal > section { width: min(1120px, 100%); max-height: 100%; display: flex; flex-direction: column; border-radius: 20px; background: #f7f8fc; box-shadow: 0 24px 60px rgba(15,23,42,.25); outline: 0; }
+.ln-modal header { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 10px 20px; }
+.ln-modal header b { display: flex; align-items: center; gap: 8px; font-size: 17px; }
+.ln-main { overflow-y: auto; padding: 4px 20px 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.ln-wait, .ln-state { display: flex; align-items: center; gap: 8px; }
+.ln-wait { padding: 60px 0; justify-content: center; }
+.ln-state { padding: 10px 12px; border-radius: 12px; background: rgba(79,107,255,.08); font-size: 14px; line-height: 1.6; }
+.ln-qr { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 28px; padding: 24px; border-radius: 16px; background: #fff; }
+.ln-qr > div:last-child { flex: 1 1 300px; max-width: 460px; display: grid; gap: 12px; }
+.ln-qr h3 { font-size: 18px; }
+.ln-qr ol { padding-left: 20px; line-height: 1.8; font-size: 14.5px; }
+.ln-code { width: min(260px, 100%); }
+.ln-code svg { display: block; width: 100%; height: auto; }
+.ln-bar { display: flex; justify-content: flex-end; }
+.ln-result { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.ln-result.solo { grid-template-columns: minmax(0, 1fr); }
+.ln-sheet { position: sticky; top: 0; border-radius: 12px; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+.ln-sheet img { display: block; width: 100%; }
+@media (max-width: 820px) { .ln-result { grid-template-columns: minmax(0, 1fr); } .ln-sheet { position: relative; } }
 
 /* 계정 설정 — 로그인 방법 */
 #login-methods { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
@@ -988,19 +1014,27 @@ body.work-full-open { overflow: hidden; }
 .ask-pop [data-lucide] { width: 15px; height: 15px; }
 @keyframes askPop { from { opacity: 0; transform: translateY(4px) scale(.96); } }
 
-.ask-panel { position: fixed; z-index: 60; top: 12px; right: 12px; bottom: 12px; width: min(420px, calc(100vw - 24px));
+.ask-panel { position: fixed; z-index: 60; top: 12px; right: 12px; bottom: 12px; width: min(var(--ask-w, 420px), calc(100vw - 24px));
   display: flex; flex-direction: column; background: #fff; border-radius: 20px;
   box-shadow: 0 0 0 1px var(--line), 0 20px 50px rgba(31,41,80,.18); animation: askIn .22s cubic-bezier(.16,1,.3,1); }
 @keyframes askIn { from { opacity: 0; transform: translateX(24px); } }
+/* 크기 조절 손잡이 — 왼쪽 가장자리(폭), 좁은 화면은 위쪽 가장자리(높이) */
+.ask-grip { position: absolute; z-index: 2; left: -6px; top: 0; bottom: 0; width: 14px; cursor: col-resize; touch-action: none; outline: 0; }
+.ask-grip::after { content: ""; position: absolute; left: 8px; top: 50%; width: 4px; height: 44px; margin-top: -22px; border-radius: 4px; background: rgba(15,23,42,.2); transition: background .15s; }
+.ask-grip:hover::after, .ask-grip:focus-visible::after, .ask-dragging .ask-grip::after { background: var(--accent); }
+body.ask-dragging, body.ask-dragging * { cursor: col-resize !important; user-select: none; -webkit-user-select: none; }
 .ask-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 16px 16px 12px; border-bottom: 1px solid var(--line); }
 .ask-head b { display: flex; align-items: center; gap: 7px; font-size: 15.5px; font-weight: 700; }
 .ask-head b [data-lucide] { width: 17px; height: 17px; color: var(--accent); }
 .ask-head small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--ink-3); }
-.ask-thread { flex: 1; overflow-y: auto; padding: 16px; display: grid; align-content: start; gap: 18px; }
+.ask-thread { flex: 1; overflow-y: auto; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 18px; }
 .ask-empty { display: grid; justify-items: center; gap: 10px; padding: 36px 12px; text-align: center; color: var(--ink-3); font-size: 13.5px; line-height: 1.7; }
 .ask-empty [data-lucide] { width: 26px; height: 26px; }
 .ask-empty b { color: var(--ink); }
-.ask-turn { display: grid; gap: 10px; }
+.ask-turn { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.ask-bot :is(.explain, .ex-steps, .ex-steps > li, .ex-result, .ex-graph) { min-width: 0; }
+.ask-bot .explain { grid-template-columns: minmax(0, 1fr); }
+.ask-bot .ex-math, .ask-bot .katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; } /* 창보다 긴 식은 잘리지 않고 옆으로 민다 */
 .ask-user { justify-self: end; max-width: 88%; display: grid; gap: 6px; }
 .ask-user p { padding: 9px 13px; border-radius: 16px 16px 4px 16px; background: rgba(15,23,42,.06); font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
 .ask-user blockquote { margin: 0; padding: 6px 10px; border-left: 3px solid var(--accent); border-radius: 4px 10px 10px 4px;
@@ -1037,8 +1071,11 @@ body.work-full-open { overflow: hidden; }
 .ask-send:disabled { opacity: .3; cursor: default; }
 .ask-send [data-lucide] { width: 16px; height: 16px; }
 /* 넓은 화면: 창이 정답지를 가리지 않게 본문을 왼쪽으로 */
-@media (min-width: 1280px) { body.ask-open .content { padding-right: 440px; } }
-@media (max-width: 640px) { .ask-panel { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; height: 78vh; } }
+@media (min-width: 1280px) { body.ask-open .content { padding-right: calc(var(--ask-w, 420px) + 20px); } }
+@media (max-width: 640px) { .ask-panel { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; height: min(var(--ask-h, 78vh), calc(100dvh - 16px)); }
+  .ask-grip { left: 0; right: 0; top: -6px; bottom: auto; width: auto; height: 24px; cursor: row-resize; }
+  .ask-grip::after { left: 50%; top: 12px; width: 44px; height: 4px; margin: 0 0 0 -22px; }
+  body.ask-dragging, body.ask-dragging * { cursor: row-resize !important; } }
 
 /* 인쇄·PDF: 사이드바·버튼을 빼고 정답지만 */
 @media print {

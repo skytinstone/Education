@@ -4,6 +4,7 @@
 - access : API 호출용 로그인 토큰 (기본 7일)
 - login  : 간편 로그인 후 화면이 로그인 토큰으로 바꾸는 짧은 티켓 (2분)
 - signup : 처음 온 간편 로그인 사용자가 약관에 동의할 때까지 프로필을 들고 있는 티켓 (15분)
+- note   : QR 로 연 기기가 줄노트 하나만 쓰게 하는 티켓 (3시간, services/line_notes.py)
 """
 
 from datetime import datetime, timedelta, timezone

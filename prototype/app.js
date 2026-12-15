@@ -2153,7 +2153,7 @@
     return `
       <div class="work ${w.full ? "full" : ""}" data-work-panel="${pid}">
         <div class="work-head"><b><i data-lucide="pencil-line"></i>서술형 풀이</b>
-          <div class="seg">${[["type", "타이핑"], ["draw", "손글씨"]].map(([k, t]) => `<button type="button" data-work-tab="${k}" class="${w.tab === k ? "on" : ""}">${t}</button>`).join("")}</div>
+          <div class="seg">${[["type", "타이핑"], ["draw", "손글씨"]].map(([k, t]) => `<button type="button" data-work-tab="${k}" class="${w.tab === k ? "on" : ""}">${t}</button>`).join("")}<button type="button" data-line-note="${pid}" title="휴대폰·태블릿에 손으로 쓰고 줄마다 첨삭받기"><i data-lucide="qr-code"></i>줄노트</button></div>
           <button type="button" class="icon-btn" data-work-full aria-label="${w.full ? "작게 보기" : "크게 보기"}" title="${w.full ? "작게 보기 (Esc)" : "크게 보기"}"><i data-lucide="${w.full ? "minimize-2" : "maximize-2"}"></i></button>
           <button type="button" class="icon-btn" data-work-close aria-label="풀이 칸 닫기"><i data-lucide="x"></i></button></div>
         <div class="work-stem"><p data-math>${esc(p?.stem ?? "")}</p>
@@ -2330,6 +2330,101 @@
     w.busy = false;
     setBtn();
   }
+  // ---------- 줄노트: QR 로 휴대폰·태블릿에서 열어 손으로 쓰고, 줄마다 첨삭을 받는다 (note.html · line-note.js) ----------
+  let lnote = null; // { pid, el, data, image, imageAt, shown, qr, timer, back }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-line-note]");
+    if (b) openLineNote(b.dataset.lineNote, b);
+  });
+  async function openLineNote(pid, back) {
+    closeLineNote();
+    const el = document.createElement("div");
+    el.className = "ln-modal";
+    el.innerHTML = `<section role="dialog" aria-modal="true" aria-label="줄노트" tabindex="-1">
+      <header><b><i data-lucide="qr-code"></i>줄노트</b><button type="button" class="icon-btn" data-ln-close aria-label="닫기"><i data-lucide="x"></i></button></header>
+      <div class="ln-main"><p class="ln-wait"><i data-lucide="loader-circle" class="spin"></i>노트를 여는 중…</p></div></section>`;
+    document.body.append(el);
+    const me = lnote = { pid, el, data: null, image: null, imageAt: null, shown: "", qr: false, timer: null, back };
+    el.addEventListener("click", (e) => {
+      if (e.target === el || e.target.closest("[data-ln-close]")) return closeLineNote();
+      if (e.target.closest("[data-ln-qr]")) { me.qr = !me.qr; return drawLineNote(me); }
+      const go = e.target.closest("[data-ln-go]");
+      if (go) LineNote.go(el, go.dataset.lnGo);
+    });
+    icons();
+    $("section", el).focus();
+    try {
+      me.data = await Store.openLineNote(pid);
+      if (lnote !== me) return;
+      await drawLineNote(me);
+      if (lnote === me) tickLineNote(me);
+    } catch (err) { if (lnote === me) { closeLineNote(); toast(err.message); } }
+  }
+  function closeLineNote() {
+    if (!lnote) return;
+    const { timer, image, el, back } = lnote;
+    lnote = null;
+    clearTimeout(timer);
+    if (image) URL.revokeObjectURL(image);
+    el.remove();
+    back?.focus?.();
+  }
+  // 다른 기기에서 열었는지·첨삭이 끝났는지 2.5초마다 묻는다. QR 이 만료되면 새로 받는다
+  function tickLineNote(me) {
+    me.timer = setTimeout(async () => {
+      if (!document.hidden) {
+        try {
+          if (Date.parse(me.data.expires_at) < Date.now()) me.data = await Store.openLineNote(me.pid);
+          else me.data.note = await Store.lineNote(me.data.note.id);
+          if (lnote === me) await drawLineNote(me);
+        } catch { /* 잠깐 끊겨도 다음 차례에 다시 묻는다 */ }
+      }
+      if (lnote === me) tickLineNote(me);
+    }, 2500);
+  }
+  async function drawLineNote(me) {
+    const { note: n, url, qr_svg } = me.data;
+    const done = n.status === "done" && n.review;
+    if (done && me.imageAt !== n.submitted_at) {
+      const next = await Store.lineNoteImage(n.id).catch(() => null);
+      if (lnote !== me) { if (next) URL.revokeObjectURL(next); return; }
+      if (me.image) URL.revokeObjectURL(me.image);
+      Object.assign(me, { image: next, imageAt: n.submitted_at, qr: false });
+    }
+    const key = JSON.stringify([n.status, n.opened_at, n.submitted_at, me.qr, url]);
+    if (key === me.shown) return; // 그대로면 다시 그리지 않는다 (펼쳐 둔 풀이가 접히지 않게)
+    me.shown = key;
+    const state = n.status === "reviewing" ? '<i data-lucide="loader-circle" class="spin"></i>풀이를 한 단계씩 확인하고 있어요 (1분 안팎)'
+      : n.status === "failed" ? `<i data-lucide="circle-alert"></i>${esc(n.error ?? "풀이를 확인하지 못했어요. 노트에서 다시 보내 주세요")}`
+      : n.opened_at ? `<i data-lucide="smartphone"></i><span>노트를 열었어요. 노트에서 '풀이 확인'을 누르면 여기에도 첨삭이 나와요</span>`
+      : '<i data-lucide="scan-line"></i>QR 을 찍으면 노트가 열려요';
+    const qr = `
+      <div class="ln-qr">
+        <div class="ln-code" role="img" aria-label="줄노트를 여는 QR 코드">${qr_svg}</div>
+        <div>
+          <h3>휴대폰이나 태블릿으로 찍어 주세요</h3>
+          <ol><li>카메라로 QR 을 찍으면 로그인 없이 노트가 열려요.</li><li>한 줄에 한 단계씩 풀이를 써요.</li><li>'풀이 확인'을 누르면 위에서부터 한 단계씩 맞았는지 알려 줘요.</li></ol>
+          <p class="ln-state" aria-live="polite">${state}</p>
+          <p class="mini">이 주소로는 이 문제의 노트만 쓸 수 있고 3시간 뒤 닫혀요. <a href="${esc(url)}" target="_blank" rel="noopener">이 기기에서 열기</a></p>
+        </div>
+      </div>`;
+    $(".ln-main", me.el).innerHTML = !done ? qr : `
+      <div class="ln-bar"><button type="button" class="btn-ghost" data-ln-qr aria-expanded="${me.qr}"><i data-lucide="qr-code"></i>${me.qr ? "QR 접기" : "고쳐 쓰기 (QR)"}</button></div>
+      ${me.qr ? qr : ""}
+      <div class="ln-result ${me.image ? "" : "solo"}">${me.image ? `<div class="ln-sheet"><img src="${me.image}" alt="내가 쓴 풀이" />${LineNote.marksHTML(n.review, n.rows)}</div>` : ""}
+        ${LineNote.reviewHTML(n.review)}</div>`;
+    icons();
+  }
+  document.addEventListener("keydown", (e) => {
+    if (!lnote) return;
+    if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); return closeLineNote(); }
+    if (e.key !== "Tab") return;
+    const box = $("section", lnote.el), f = $$("button, a[href], summary", box).filter((x) => x.offsetParent), now = document.activeElement;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey ? now === first || now === box || !box.contains(now) : now === last || !box.contains(now)) { e.preventDefault(); (e.shiftKey ? last : first)?.focus(); }
+  }, true);
+  window.addEventListener("hashchange", closeLineNote);
+
   // 타이핑하면 수식 미리보기를 바로 바꾼다
   document.addEventListener("input", (e) => {
     if (!e.target.matches?.("[data-work-text]")) return;
@@ -5587,7 +5682,8 @@
               ${it.from_answer_file ? '<span class="ak-badge"><i data-lucide="link-2"></i>정답 파일</span>' : ""}
               ${it.needs_figure ? `<span class="ak-badge"><i data-lucide="image"></i>그림 문항</span><button type="button" class="ak-ask" data-orig="${mat.id}" data-page="${it.page ?? ""}"><i data-lucide="file-image"></i>원본 보기${it.page ? ` (${it.page}쪽)` : ""}</button>` : ""}
               ${it.manual ? '<span class="ak-badge"><i data-lucide="user-check"></i>직접 입력</span>' : ""}
-              <button type="button" class="ak-ask" data-ak-ask="${esc(it.id)}" data-number="${it.number ?? n + 1}" title="이 문항에 대해 AI 에게 묻기 (해설을 드래그해도 돼요)"><i data-lucide="message-square-quote"></i>질문하기</button></div>
+              <button type="button" class="ak-ask" data-ak-ask="${esc(it.id)}" data-number="${it.number ?? n + 1}" title="이 문항에 대해 AI 에게 묻기 (해설을 드래그해도 돼요)"><i data-lucide="message-square-quote"></i>질문하기</button>
+              <button type="button" class="ak-ask" data-line-note="${esc(it.id)}" title="휴대폰·태블릿에 직접 풀고 줄마다 첨삭받기"><i data-lucide="qr-code"></i>줄노트로 풀기</button></div>
             <p class="stem" data-math>${esc(it.stem)}</p>
             ${it.choices ? `<ol class="ak-choices">${it.choices.map((ch, k) => `<li class="${String(k + 1) === it.answer ? "on" : ""}"><span>${CIRC[k]}</span><span data-math>${esc(ch)}</span></li>`).join("")}</ol>` : ""}
             <div class="ak-answer"><span>정답</span><b data-math>${esc(akLabel(it))}</b>
@@ -5704,6 +5800,64 @@
     if (page !== "answer-key" || id !== akAsk.materialId) closeAsk(); // 다른 화면·다른 정답지로 가면 닫는다
   });
 
+  // 답변 창 크기: 넓은 화면은 왼쪽 가장자리를 끌어 폭을, 좁은 화면(아래에서 올라오는 창)은 위 가장자리를 끌어 높이를 바꾼다 (따로 기억)
+  const askTall = () => innerWidth <= 640;
+  const askKey = () => (askTall() ? "eureka.askH" : "eureka.askW");
+  const askSaved = () => { try { return Number(localStorage.getItem(askKey())) || 0; } catch { return 0; } };
+  const askSize = () => { const p = $(".ask-panel"); return askTall() ? p.offsetHeight : p.offsetWidth; };
+  function askLimits() {
+    if (askTall()) return [Math.min(300, innerHeight - 16), innerHeight - 16];
+    // 본문을 옆으로 미는 넓은 화면에서는 본문이 읽을 만큼 남게 한다
+    const room = innerWidth >= 1280 ? $(".main").getBoundingClientRect().width - 460 : innerWidth - 24;
+    return [Math.min(320, innerWidth - 24), Math.min(innerWidth - 24, Math.max(420, room))];
+  }
+  function setAskSize(v, remember = false) {
+    const [lo, hi] = askLimits(), tall = askTall();
+    const size = Math.round(Math.min(hi, Math.max(lo, v || (tall ? innerHeight * 0.78 : 420)))); // 0 이면 기본 크기
+    document.documentElement.style.setProperty(tall ? "--ask-h" : "--ask-w", `${size}px`);
+    const grip = $(".ask-grip");
+    if (grip) Object.entries({ "aria-orientation": tall ? "horizontal" : "vertical", "aria-valuemin": Math.round(lo), "aria-valuemax": Math.round(hi), "aria-valuenow": size })
+      .forEach(([k, x]) => grip.setAttribute(k, x));
+    if (remember) { try { localStorage.setItem(askKey(), String(size)); } catch { /* 저장 불가 */ } }
+  }
+  function bindAskGrip(panel) {
+    let drag = null; // 끄는 동안 답이 와서 안쪽을 다시 그려도 이어지게, 손잡이가 아니라 창에서 받는다
+    panel.addEventListener("pointerdown", (e) => {
+      if (!e.target.closest(".ask-grip") || e.button) return;
+      drag = { id: e.pointerId, from: askTall() ? e.clientY : e.clientX, size: askSize(), moved: false };
+      panel.setPointerCapture(e.pointerId);
+      document.body.classList.add("ask-dragging");
+    });
+    panel.addEventListener("pointermove", (e) => {
+      if (e.pointerId !== drag?.id) return;
+      const d = drag.from - (askTall() ? e.clientY : e.clientX);
+      if (Math.abs(d) > 2) drag.moved = true;
+      if (drag.moved) setAskSize(drag.size + d);
+    });
+    const end = (e) => {
+      if (e.pointerId !== drag?.id) return;
+      if (drag.moved) setAskSize(askSize(), true);
+      drag = null;
+      document.body.classList.remove("ask-dragging");
+    };
+    panel.addEventListener("pointerup", end);
+    panel.addEventListener("pointercancel", end);
+    panel.addEventListener("dblclick", (e) => {
+      // 창이 포인터를 잡고 있어 target 이 창으로 올 수 있다 → 손잡이 자리인지로 본다
+      const r = $(".ask-grip", panel).getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+      try { localStorage.removeItem(askKey()); } catch { /* 무시 */ }
+      setAskSize(0);
+    });
+    panel.addEventListener("keydown", (e) => {
+      const step = { ArrowLeft: 32, ArrowUp: 32, ArrowRight: -32, ArrowDown: -32 }[e.key];
+      if (!step || !e.target.closest(".ask-grip")) return;
+      e.preventDefault();
+      setAskSize(askSize() + step, true);
+    });
+  }
+  window.addEventListener("resize", () => { if ($(".ask-panel")) setAskSize(askSaved()); }, { passive: true });
+
   function openAsk({ problemId, number, quote = "" }) {
     const materialId = route().parts[1];
     if (akAsk.materialId !== materialId || akAsk.problemId !== problemId) {
@@ -5718,6 +5872,7 @@
       panel.setAttribute("aria-label", "답변");
       document.body.append(panel);
       document.body.classList.add("ask-open");
+      bindAskGrip(panel);
       panel.addEventListener("click", onAskClick);
       panel.addEventListener("submit", (e) => { e.preventDefault(); sendAsk($("#ask-input").value); });
       panel.addEventListener("input", (e) => { if (e.target.id === "ask-input") autoGrow(e.target); });
@@ -5726,12 +5881,13 @@
       });
     }
     renderAsk();
+    setAskSize(askSaved());
     $("#ask-input")?.focus();
   }
 
   function closeAsk() {
     $(".ask-panel")?.remove();
-    document.body.classList.remove("ask-open");
+    document.body.classList.remove("ask-open", "ask-dragging");
   }
 
   const autoGrow = (t) => { t.style.height = "auto"; t.style.height = `${Math.min(160, t.scrollHeight)}px`; };
@@ -5747,7 +5903,9 @@
           : t.error ? `<p class="ask-err"><i data-lucide="circle-alert"></i>${esc(t.error)} <button type="button" data-ask-retry="${t.key}">다시 묻기</button></p>`
           : '<div class="ask-typing"><i></i><i></i><i></i><span>풀이를 정리하고 있어요</span></div>'}</div>
       </div>`).join("");
+    const onGrip = document.activeElement?.matches(".ask-grip");
     panel.innerHTML = `
+      <div class="ask-grip" role="separator" tabindex="0" aria-label="답변 창 크기 조절 (화살표 키)" title="끌어서 크기 조절 · 두 번 누르면 기본 크기"></div>
       <header class="ask-head">
         <div><b><i data-lucide="message-square-quote"></i>답변</b><small>${akAsk.number ? `${esc(akAsk.number)}번 문항` : "이 문항"}에 대해 물어보세요</small></div>
         <button type="button" class="icon-btn" data-ask-close aria-label="닫기"><i data-lucide="x"></i></button>
@@ -5764,6 +5922,8 @@
         </div>
       </form>`;
     icons();
+    setAskSize(askSize()); // 새로 그린 손잡이에 지금 크기를 적는다
+    if (onGrip) $(".ask-grip", panel).focus();
     const input = $("#ask-input");
     if (input) autoGrow(input);
     const th = $(".ask-thread", panel);

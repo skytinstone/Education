@@ -572,6 +572,31 @@ class Attempt(Base):
     __table_args__ = (Index("ix_attempts_user_created", "user_id", "created_at"),)
 
 
+class SolutionNote(Base):
+    """줄노트 — QR 로 연 다른 기기에서 손으로 쓴 서술형 풀이와 줄별 첨삭 (services/line_notes.py).
+
+    한 사람이 한 문제에 하나. 다시 확인받으면 그림과 첨삭을 새것으로 덮어쓴다.
+    """
+    __tablename__ = "solution_notes"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    problem_id: Mapped[str] = mapped_column(ForeignKey("problems.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(12), server_default="open")  # open | reviewing | done | failed
+    rows: Mapped[int | None] = mapped_column(SmallInteger)  # 보낸 그림의 줄 수 — 첨삭을 그림 위 제자리에 놓는 기준
+    storage_path: Mapped[str | None] = mapped_column(String(512))  # UPLOAD_DIR 기준 상대 경로 (PNG)
+    review: Mapped[dict | None] = mapped_column(JSONB)  # line_notes.NoteReview + {first_error, checked, revealed}
+    error: Mapped[str | None] = mapped_column(String(300))
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # 다른 기기가 마지막으로 노트를 연 때
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = created_at()
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "problem_id", name="uq_solution_note_user_problem"),
+        CheckConstraint("status IN ('open', 'reviewing', 'done', 'failed')", name="solution_note_status"),
+    )
+
+
 class WrongNote(Base):
     __tablename__ = "wrong_notes"
 

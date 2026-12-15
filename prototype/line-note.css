@@ -1,0 +1,39 @@
+/* 줄노트 첨삭 표시 (line-note.js) — index.html 과 note.html 이 같이 쓴다 */
+:root { --ln-correct: #15803d; --ln-wrong: #be123c; --ln-carried: #b45309; }
+.ln-mark { position: absolute; left: 0; right: 0; pointer-events: none; border-radius: 6px; }
+.ln-mark.correct { --t: var(--ln-correct); background: rgba(22,163,74,.07); }
+.ln-mark.wrong { --t: var(--ln-wrong); background: rgba(225,29,72,.1); box-shadow: inset 0 0 0 1.5px rgba(225,29,72,.45); }
+.ln-mark.carried { --t: var(--ln-carried); background: rgba(217,119,6,.09); }
+.ln-mark button { pointer-events: auto; position: absolute; left: 4px; top: calc(50% / var(--n, 1)); transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; gap: 2px; min-width: 40px;
+  height: 26px; padding: 0 7px; border: 0; border-radius: 999px; background: var(--t); color: #fff; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.ln-mark button::before { content: ""; position: absolute; inset: -7px -6px; }
+.ln-mark button [data-lucide] { width: 13px; height: 13px; stroke-width: 2.6; }
+
+.ln-review { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; font-size: 15px; line-height: 1.7; }
+.ln-review .correct { --t: var(--ln-correct); }
+.ln-review .wrong { --t: var(--ln-wrong); }
+.ln-review .carried { --t: var(--ln-carried); }
+.ln-verdict { display: flex; align-items: center; gap: 8px; font-size: 17px; color: var(--t); }
+.ln-verdict [data-lucide] { width: 20px; height: 20px; }
+.ln-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.ln-steps > li { display: flex; gap: 12px; padding: 12px 14px; border-radius: 14px; background: #fff; box-shadow: inset 0 0 0 1px rgba(15,23,42,.1); outline: 0; }
+.ln-steps > li.first { background: rgba(225,29,72,.04); box-shadow: inset 0 0 0 1.5px rgba(225,29,72,.45); }
+.ln-steps > li:focus { box-shadow: inset 0 0 0 2px var(--t); }
+.ln-no { flex-shrink: 0; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--t); color: #fff; font-size: 13px; font-weight: 700; }
+.ln-body { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.ln-body p { margin: 0; }
+.ln-tag { display: flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 700; color: var(--t); }
+.ln-tag [data-lucide] { width: 14px; height: 14px; stroke-width: 2.4; }
+.ln-step { font-size: 16px; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+.ln-think { color: var(--ink-2); font-size: 14px; }
+.ln-review p b { margin-right: 4px; }
+.ln-body .ln-guide { padding: 8px 12px; border-radius: 10px; background: rgba(79,107,255,.08); }
+.ln-fix summary, .ln-path summary { cursor: pointer; padding: 6px 0; font-size: 14px; font-weight: 600; color: #3b53d9; }
+.ln-fix > div { padding: 8px 12px; border-radius: 10px; background: rgba(22,163,74,.07); overflow-x: auto; overflow-y: hidden; white-space: pre-line; }
+.ln-fix small { display: flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 13px; color: var(--ln-correct); }
+.ln-fix small.warn { color: var(--ln-carried); }
+.ln-fix small [data-lucide] { width: 14px; height: 14px; }
+.ln-path { padding: 6px 14px; border-radius: 14px; background: #fff; box-shadow: inset 0 0 0 1px rgba(15,23,42,.1); }
+.ln-path ol { margin: 4px 0 8px; padding-left: 22px; display: grid; gap: 8px; }
+.ln-path li { overflow-x: auto; overflow-y: hidden; }
+.ln-note { margin: 0; font-size: 13.5px; color: var(--ink-2); }

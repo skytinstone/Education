@@ -27,6 +27,7 @@ src/education/
   services/answer_key.py    정답지 (올린 기출·교재 문항의 정답·해설, 정답표 대조·이중 풀이 검산)
   services/notes.py         내 맞춤 개념 정리 + 암기 카드 (생성 → 검증 에이전트)
   services/review.py        서술형 풀이 확인 (손글씨 사진도 읽음, 처음 틀린 단계 표시)
+  services/line_notes.py    줄노트 — QR 로 다른 기기에서 쓴 풀이를 줄별로 첨삭 (화면: prototype/note.html)
   services/feedback.py      피드백·문제 신고 (두 사람이 신고하면 숨김), mailer.py 운영자 메일
   services/notifications.py 알림, reminders.py 매일 학습 알림 (python -m education.reminders)
   seed.py                   개념·문제·데모 계정 적재
@@ -78,7 +79,7 @@ uv run python scripts/export_concepts.py           # 개념 트리를 바꿨을 
 | 로그인 방법 | `GET /me/connections` · `POST /me/connections/{provider}/start` → 콜백 → 설정 화면 · `DELETE /me/connections/{provider}` · `PUT /me/password` (만들기·바꾸기) |
 | 프로젝트 | `GET/POST /projects` · `GET/PATCH/DELETE /projects/{id}` (GET 은 정답률·약점 요약 포함) |
 | 대화 | `GET/POST /sessions` · `GET/PATCH/DELETE /sessions/{id}` · `POST /sessions/{id}/messages` — "문제 내줘"는 문제 생성, 계산·설명 질문("∫…dx 계산해 줘", "왜 …?")은 풀이 답변(`explanation`: 요약·원리·단계·답·그래프·SymPy 검산) |
-| 문제·풀이 | `GET /problems` · `GET /problems/{id}` · `POST /attempts` · `POST /problems/{id}/review` (서술형 풀이 확인, 글 또는 손글씨 PNG) |
+| 문제·풀이 | `GET /problems` · `GET /problems/{id}` · `POST /attempts` · `POST /problems/{id}/review` (서술형 풀이 확인, 글 또는 손글씨 PNG) · `POST /problems/{id}/line-note` (줄노트 QR) · `POST /line-note/review` (QR 티켓으로 첨삭) |
 | 오답노트 | `GET /wrong-notes` (과목·이유·안 푼 것만·프로젝트 필터) · `PATCH/DELETE /wrong-notes/{id}` |
 | 코스 | `GET /courses` (공식 템플릿 + 사용자 코스, 모두 공개) · `GET /courses/{id}` (개념 트리) · `POST /courses` (출제 범위 → AI 가 단원·개념 트리) |
 | 라이브러리 | `GET /concepts` · `GET /concepts/{id}` · `GET/POST /concepts/{id}/note` (내 맞춤 개념 정리, 만들 때 카드도 덱에) · `GET /saved` · `PUT/DELETE /saved/{problem_id}` · `GET /cards` · `PATCH /cards/{id}` · `POST /cards/reset` |
