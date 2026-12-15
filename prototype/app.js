@@ -3865,7 +3865,7 @@
         ${!c ? `<div class="ws-empty sn-empty"><i data-lucide="notebook-pen"></i><b>${ready.length ? "아직 만든 요약 노트가 없어요" : "교재를 먼저 올려 주세요"}</b>
           <span>${ready.length ? "올린 기출이 묻는 개념을 자주 나온 순서로 골라, 교재에서 공식·조건·쪽 번호를 찾아 정리해요. 다른 AI가 공식과 쪽 번호를 한 번 더 검증해요 (1~2분)"
             : "프로젝트 화면 왼쪽 '교재' 칸에서 PDF를 올리고, 다 읽으면 만들 수 있어요"}</span></div>` : `
-        <p class="sn-overview" data-math>${esc(c.overview)}</p>
+        ${c.overview ? `<p class="sn-overview" data-math>${esc(c.overview)}</p>` : ""}
         ${c.must_memorize?.length ? `<section class="sn-box sn-memo"><h2><i data-lucide="brain"></i>시험 전에 꼭 외울 것</h2>
           <ul>${c.must_memorize.map((x) => `<li data-math>${esc(x)}</li>`).join("")}</ul></section>` : ""}
         ${c.sections.map((s, i) => `
@@ -3884,7 +3884,7 @@
           </section>`).join("")}
         ${c.pitfalls?.length ? `<section class="sn-box sn-pit"><h2><i data-lucide="triangle-alert"></i>실수하기 쉬운 점</h2>
           <ul>${c.pitfalls.map((x) => `<li data-math>${esc(x)}</li>`).join("")}</ul></section>` : ""}
-        <p class="mini sn-foot">교재 쪽 번호는 책에 인쇄된 번호예요. AI가 만든 노트라 시험 전 교재와 한 번 맞춰 보세요.</p>`}
+        <p class="mini sn-foot">${c.removed ? `검증에서 틀렸다고 지적된 항목 ${c.removed}개는 뺐어요. ` : ""}교재 쪽 번호는 책에 인쇄된 번호예요. AI가 만든 노트라 시험 전 교재와 한 번 맞춰 보세요.</p>`}
       </section>`;
     icons();
     view.onclick = async (e) => {
