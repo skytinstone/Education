@@ -562,7 +562,7 @@ body.panel-view .main {
 }
 body.panel-view .main .content { --edge: 0px; margin: 0; padding: 56px 28px 40px; }
 body.chat-panel .main .content { padding-bottom: 0; } /* 대화는 입력창이 아래에 붙어 있다 */
-@media (min-width: 1280px) { body.panel-view.ask-open .main .content { padding-right: 440px; } } /* 정답지 '답변' 패널 자리 */
+@media (min-width: 1280px) { body.panel-view.ask-open .main .content { padding-right: calc(var(--ask-w, 420px) + 20px); } body.ask-dragging .main .content { transition: none; } } /* 정답지 '답변' 패널 자리 */
 body.panel-view .topbar { padding: 8px 10px 0 8px; height: 56px; }
 body.panel-view .topbar::before { left: 0; right: 0; top: 0; bottom: -20px;
   background: linear-gradient(180deg, #fff 0%, rgba(255, 255, 255, .85) 50%, rgba(255, 255, 255, 0) 100%); }

@@ -534,6 +534,32 @@ class SolutionReviewIn(BaseModel):
         return v
 
 
+class LineNoteReviewIn(BaseModel):
+    """줄노트 그림 — 줄 높이가 모두 같고, 여백에 L1, L2 … 줄 번호가 찍혀 있다."""
+    image: str = Field(max_length=5_000_000)
+    rows: int = Field(ge=1, le=30)
+
+
+class LineNoteOut(BaseModel):
+    id: UUID
+    problem_id: str
+    stem: str
+    choices: list[str] | None
+    status: Literal["open", "reviewing", "done", "failed"]
+    rows: int | None
+    review: dict | None  # services/line_notes.py
+    error: str | None
+    opened_at: datetime | None
+    submitted_at: datetime | None
+
+
+class LineNoteOpened(BaseModel):
+    note: LineNoteOut
+    url: str
+    qr_svg: str
+    expires_at: datetime
+
+
 class ConceptNoteOut(Out):
     """내 맞춤 개념 정리 — content 는 services/notes.py 의 NoteContent
     (summary, must_memorize[{title, body}], pitfalls, example{question, solution}, personal_tip)."""
