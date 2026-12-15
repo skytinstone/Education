@@ -18,38 +18,60 @@
   * { box-sizing: border-box; margin: 0; }
   [hidden] { display: none !important; }
   html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
-  body { display: flex; flex-direction: column; height: 100dvh; background: #f7f8fb; color: var(--ink);
+  body { display: flex; flex-direction: column; height: 100dvh; padding: env(safe-area-inset-top) 0 0; background: #f7f8fb; color: var(--ink);
     font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
   button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
-  button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  [data-lucide] { width: 18px; height: 18px; flex-shrink: 0; }
-  #stem { flex-shrink: 0; background: #fff; border-bottom: 1px solid var(--line); padding: env(safe-area-inset-top) 16px 0; }
-  #stem summary { padding: 12px 0; font-weight: 700; cursor: pointer; }
-  #stem > div { max-height: 26dvh; overflow: auto; padding-bottom: 12px; line-height: 1.7; }
-  #stem ol { margin: 6px 0 0; padding-left: 22px; }
-  #tools { flex-shrink: 0; display: flex; gap: 6px; padding: 8px 12px; align-items: center; }
-  #tools button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 44px; height: 44px; padding: 0 11px; border-radius: 12px; font-size: 14px; white-space: nowrap; }
-  #tools button[aria-pressed="true"] { background: var(--ink); color: #fff; }
-  #tools button:disabled { opacity: .35; }
-  #tools .gap { flex: 1; }
-  #scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; background: #fff; border-top: 1px solid var(--line); }
-  #paper { position: relative; width: 100%; }
-  #paper canvas { display: block; width: 100%; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  button:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  button:disabled { cursor: default; }
+  [data-lucide] { width: 19px; height: 19px; flex-shrink: 0; }
+
+  /* 위쪽은 두 줄로만 — 나머지는 모두 종이 */
+  .bar { flex-shrink: 0; display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 2px 8px; }
+  .bar button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 44px; height: 44px; padding: 0 10px; border-radius: 12px; font-size: 14px; font-weight: 600; white-space: nowrap; }
+  .bar button:disabled { opacity: .35; }
+  .gap { flex: 1; }
+  .tabs { display: flex; padding: 3px; border-radius: 12px; background: rgba(15,23,42,.06); }
+  .tabs button { height: 38px; min-width: 0; padding: 0 12px; border-radius: 9px; color: var(--ink-2); }
+  .tabs button[aria-selected="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(15,23,42,.14); }
+  .bar #send { background: var(--ink); color: #fff; padding: 0 14px; }
+  .bar #send:disabled { opacity: .7; }
+  #tools { position: relative; border-top: 1px solid var(--line); }
+  #tools [aria-pressed="true"] { background: var(--ink); color: #fff; }
+  #stem { flex-shrink: 0; max-height: 24dvh; overflow: auto; padding: 8px 16px 10px; background: #fff; border-top: 1px solid var(--line); line-height: 1.65; font-size: 15px; }
+  #stem ol { margin: 4px 0 0; padding-left: 22px; }
+
+  #shapes { position: absolute; z-index: 4; left: 8px; top: 100%; display: grid; grid-template-columns: repeat(3, auto); gap: 4px; padding: 8px; border-radius: 16px; background: #fff; box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgba(15,23,42,.18); }
+  #shapes button { flex-direction: column; height: 60px; min-width: 76px; font-size: 13px; font-weight: 500; }
+
+  #scroll { flex: 1; min-height: 0; overflow: auto; background: #fff; border-top: 1px solid var(--line); overscroll-behavior: none; scrollbar-width: none; }
+  #scroll::-webkit-scrollbar { display: none; }
+  #paper { position: relative; }
+  #paper canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #paper.hand canvas { cursor: grab; }
   #marks { position: absolute; inset: 0; pointer-events: none; transition: opacity .2s; }
-  #marks.stale { opacity: .3; }
-  #more { display: block; width: 100%; height: 48px; color: var(--ink-2); font-size: 14px; }
-  footer { flex-shrink: 0; display: flex; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: #fff; border-top: 1px solid var(--line); }
-  footer button { height: 48px; border-radius: 14px; padding: 0 16px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
-  #send { flex: 1; background: var(--ink); color: #fff; }
-  #send:disabled { opacity: .6; }
-  #show { box-shadow: inset 0 0 0 1px var(--line); }
+  .stale { opacity: .3; }
+
+  #typed { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #fff; border-top: 1px solid var(--line); }
+  #keys { flex-shrink: 0; display: flex; gap: 4px; overflow-x: auto; padding: 6px 8px; border-bottom: 1px solid var(--line); scrollbar-width: none; }
+  #keys button { flex-shrink: 0; min-width: 44px; height: 44px; border-radius: 10px; font-size: 18px; background: rgba(15,23,42,.05); }
+  #lines { flex: 1; min-height: 0; overflow-y: auto; }
+  #sheetpad { position: relative; min-height: 100%; }
+  #nums { position: absolute; inset: 0; pointer-events: none; font-size: 13px; font-weight: 600; color: #64748b; text-align: center; }
+  #nums div { position: absolute; left: 0; right: 0; border-bottom: 1px solid #cfd8ea; }
+  #nums span { display: block; width: 44px; line-height: 36px; }
+  #nums .m-correct { background: rgba(22,163,74,.08); } #nums .m-wrong { background: rgba(225,29,72,.11); } #nums .m-carried { background: rgba(217,119,6,.1); }
+  #nums .m-correct span { color: var(--ln-correct); } #nums .m-wrong span { color: var(--ln-wrong); } #nums .m-carried span { color: var(--ln-carried); }
+  #text, #measure { width: 100%; margin: 0; border: 0; padding: 0 14px 0 56px; font: inherit; font-size: 17px; line-height: 36px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #text { position: relative; display: block; resize: none; overflow: hidden; background: transparent; color: inherit; border-left: 0; }
+  #measure { position: absolute; inset: 0 0 auto; visibility: hidden; pointer-events: none; }
+
   #sheet { position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; max-height: 62dvh; display: flex; flex-direction: column; background: #f7f8fb;
     border-radius: 20px 20px 0 0; box-shadow: 0 -10px 40px rgba(15,23,42,.2); }
-  #sheet header { display: flex; align-items: center; justify-content: space-between; padding: 10px 8px 4px 16px; font-weight: 700; }
+  #sheet header { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 2px 16px; font-weight: 700; }
   #sheet header button { width: 44px; height: 44px; display: grid; place-items: center; }
   #sheet > div { overflow-y: auto; padding: 0 16px calc(20px + env(safe-area-inset-bottom)); }
-  #msg { position: fixed; z-index: 9; left: 50%; bottom: 96px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px);
-    padding: 11px 16px; border-radius: 12px; background: var(--ink); color: #fff; font-size: 14px; line-height: 1.5; }
+  #msg { position: fixed; z-index: 9; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px);
+    padding: 11px 16px; border-radius: 12px; background: var(--ink); color: #fff; font-size: 14px; line-height: 1.5; pointer-events: none; }
   #dead { margin: auto; padding: 24px; max-width: 360px; text-align: center; line-height: 1.7; }
   .spin { animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -58,24 +80,49 @@
     #sheet { top: 0; left: auto; width: 400px; max-height: none; border-radius: 0; box-shadow: -1px 0 0 var(--line); }
     body.reviewed { padding-right: 400px; }
   }
+  /* 휴대폰: 아이콘만으로 알 수 있는 것은 글자를 뺀다 (읽어 주는 이름은 aria-label) */
+  @media (max-width: 560px) { .bar .opt { display: none; } .bar button { padding: 0 8px; } .bar #send { padding: 0 12px; } }
 </style>
 </head>
 <body>
   <div id="dead" role="alert" hidden></div>
-  <details id="stem" open hidden><summary>문제</summary><div></div></details>
-  <div id="tools" role="toolbar" aria-label="필기 도구" hidden>
-    <button type="button" id="pen" aria-pressed="true"><i data-lucide="pen-line"></i>펜</button>
-    <button type="button" id="eraser" aria-pressed="false"><i data-lucide="eraser"></i>지우개</button>
+  <div class="bar" id="top" hidden>
+    <button type="button" id="q" aria-expanded="true" aria-controls="stem"><i data-lucide="file-question"></i>문제</button>
+    <div class="tabs" role="tablist" aria-label="풀이 쓰는 방법">
+      <button type="button" role="tab" data-tab="draw" aria-controls="scroll">손글씨</button>
+      <button type="button" role="tab" data-tab="type" aria-controls="typed">직접 입력</button>
+    </div>
+    <div class="gap"></div>
+    <button type="button" id="show" aria-label="첨삭 보기" hidden><i data-lucide="message-square-text"></i><span class="opt">첨삭</span></button>
+    <button type="button" id="send"></button>
+  </div>
+  <div id="stem" hidden></div>
+  <div class="bar" id="tools" role="toolbar" aria-label="필기 도구" hidden>
+    <button type="button" data-tool="pen" aria-label="펜"><i data-lucide="pen-line"></i><span class="opt">펜</span></button>
+    <button type="button" data-tool="eraser" aria-label="지우개"><i data-lucide="eraser"></i><span class="opt">지우개</span></button>
+    <button type="button" data-tool="shape" aria-label="도형" aria-haspopup="true" aria-expanded="false"><i data-lucide="shapes"></i><span class="opt">도형</span></button>
+    <button type="button" data-tool="hand" aria-label="손 — 화면 밀기"><i data-lucide="hand"></i><span class="opt">이동</span></button>
     <div class="gap"></div>
     <button type="button" id="undo" aria-label="되돌리기" disabled><i data-lucide="undo-2"></i></button>
     <button type="button" id="redo" aria-label="다시 하기" disabled><i data-lucide="redo-2"></i></button>
     <button type="button" id="clear" aria-label="모두 지우기"><i data-lucide="trash-2"></i></button>
+    <div id="shapes" role="group" aria-label="도형 고르기" hidden>
+      <button type="button" data-shape="line"><i data-lucide="slash"></i>직선</button>
+      <button type="button" data-shape="arrow"><i data-lucide="move-up-right"></i>화살표</button>
+      <button type="button" data-shape="rect"><i data-lucide="rectangle-horizontal"></i>사각형</button>
+      <button type="button" data-shape="ellipse"><i data-lucide="circle"></i>원</button>
+      <button type="button" data-shape="triangle"><i data-lucide="triangle"></i>삼각형</button>
+      <button type="button" data-shape="axes"><i data-lucide="move"></i>좌표축</button>
+    </div>
   </div>
-  <div id="scroll" hidden>
+  <div id="scroll" role="tabpanel" hidden>
     <div id="paper"><canvas aria-label="줄노트. 한 줄에 한 단계씩 풀이를 쓰세요"></canvas><div id="marks"></div></div>
-    <button type="button" id="more">줄 더하기</button>
   </div>
-  <footer hidden><button type="button" id="show" hidden>첨삭 보기</button><button type="button" id="send"></button></footer>
+  <div id="typed" role="tabpanel" hidden>
+    <div id="keys" role="toolbar" aria-label="수학 기호 넣기"></div>
+    <div id="lines"><div id="sheetpad"><div id="nums" aria-hidden="true"></div><div id="measure" aria-hidden="true"></div>
+      <textarea id="text" maxlength="4000" aria-label="풀이. 한 줄에 한 단계씩" placeholder="한 줄에 한 단계씩 적어 주세요" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea></div></div>
+  </div>
   <section id="sheet" aria-label="첨삭" hidden>
     <header>첨삭<button type="button" id="hide" aria-label="첨삭 접기"><i data-lucide="x"></i></button></header>
     <div></div>

@@ -70,6 +70,7 @@ a.nav-item { text-decoration: none; }
 /* ---------- 문제 카드 (대화·오답노트·라이브러리 공용) ---------- */
 .problem { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-top: 12px; }
 .problem-meta { display: flex; align-items: center; gap: 10px; }
+@media (max-width: 640px) { .problem-meta { flex-wrap: wrap; } .problem-meta .kind { flex-basis: 100%; } }
 .problem-meta .kind { font-size: 12px; color: var(--ink-3); display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
 .problem-meta .sw { width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex-shrink: 0; }
 .stars { font-size: 11px; color: #f59e0b; letter-spacing: 1px; }

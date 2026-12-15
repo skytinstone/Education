@@ -23,7 +23,7 @@ def _out(db, note: m.SolutionNote) -> LineNoteOut:
     stale = line_notes.is_stale(note)
     return LineNoteOut(
         id=note.id, problem_id=note.problem_id, stem=p.stem, choices=p.choices, status="failed" if stale else note.status,
-        rows=note.rows, review=note.review, error="확인이 중간에 멈췄어요. 다시 보내 주세요" if stale else note.error,
+        rows=note.rows, text=note.text, review=note.review, error="확인이 중간에 멈췄어요. 다시 보내 주세요" if stale else note.error,
         opened_at=note.opened_at, submitted_at=note.submitted_at)
 
 
@@ -76,8 +76,8 @@ def review_by_ticket(body: LineNoteReviewIn, note: TicketNote, db: DB) -> LineNo
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "AI 가 아직 설정되지 않았어요")
     quota.check(db, db.get(m.User, note.user_id))
     try:
-        image = line_notes.decode(body.image)
-        line_notes.begin(db, note, image, body.rows)
+        image = line_notes.decode(body.image) if body.image else None
+        line_notes.begin(db, note, image, body.rows, body.text)
     except line_notes.NoteBusy as e:
         raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from None
     except line_notes.NoteLimit as e:

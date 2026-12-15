@@ -12,6 +12,13 @@ window.LineNote = (() => {
     <div class="ln-mark ${s.result}" style="top:${((s.row_from - 1) / rows) * 100}%;height:${((s.row_to - s.row_from + 1) / rows) * 100}%;--n:${s.row_to - s.row_from + 1}">
       <button type="button" data-ln-go="${i}" aria-label="${i + 1}번 단계: ${RESULT[s.result][1]}">${i + 1}<i data-lucide="${RESULT[s.result][0]}"></i></button></div>`).join("");
 
+  // 직접 입력한 글 — 줄마다 그 단계의 색과, 단계가 시작하는 줄에 번호표
+  const linesHTML = (r, text) => `<div class="ln-lines">${text.split("\n").map((line, k) => {
+    const i = r.steps.findIndex((s) => s.row_from <= k + 1 && k + 1 <= s.row_to), s = r.steps[i];
+    return `<div class="ln-line ${s && line.trim() ? s.result : ""}"><div>${s && s.row_from === k + 1
+      ? `<button type="button" data-ln-go="${i}" aria-label="${i + 1}번 단계: ${RESULT[s.result][1]}">${i + 1}<i data-lucide="${RESULT[s.result][0]}"></i></button>` : ""}</div><p data-math>${esc(line)}</p></div>`;
+  }).join("")}</div>`;
+
   function stepHTML(s, i, r) {
     const first = r.first_error === i + 1;
     return `
@@ -47,5 +54,5 @@ window.LineNote = (() => {
     li.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
     li.focus({ preventScroll: true });
   }
-  return { marksHTML, reviewHTML, go };
+  return { marksHTML, linesHTML, reviewHTML, go };
 })();

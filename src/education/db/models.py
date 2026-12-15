@@ -585,6 +585,7 @@ class SolutionNote(Base):
     status: Mapped[str] = mapped_column(String(12), server_default="open")  # open | reviewing | done | failed
     rows: Mapped[int | None] = mapped_column(SmallInteger)  # 보낸 그림의 줄 수 — 첨삭을 그림 위 제자리에 놓는 기준
     storage_path: Mapped[str | None] = mapped_column(String(512))  # UPLOAD_DIR 기준 상대 경로 (PNG)
+    text: Mapped[str | None] = mapped_column(Text)  # '직접 입력'으로 낸 풀이 — 있으면 그림 대신 이것을 첨삭했다 (rows = 글의 줄 수)
     review: Mapped[dict | None] = mapped_column(JSONB)  # line_notes.NoteReview + {first_error, checked, revealed}
     error: Mapped[str | None] = mapped_column(String(300))
     opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # 다른 기기가 마지막으로 노트를 연 때
