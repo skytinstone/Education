@@ -1,6 +1,7 @@
 """Horcrux 계정으로 로그인 — 가짜 Horcrux 플랫폼(OIDC 공급자)을 띄워 흐름 전체를 검증한다.
 
 가짜 플랫폼은 실제처럼 ES256 으로 ID 토큰에 서명하고, PAR · PKCE(S256) · Basic 인증을 확인한다.
+뒤쪽은 플랫폼이 Eureka 로 보내는 백채널 로그아웃 토큰 · 계정 이벤트 토큰(같은 키로 서명)을 받는 쪽의 검증.
 """
 
 import base64
@@ -39,6 +40,7 @@ class FakePlatform:
         self.with_par = True
         self.meta_issuer = ISS
         self.tamper: dict = {}  # ID 토큰·사용자 정보를 일부러 틀리게
+        self.sid = "pub-sid-1"  # 플랫폼 세션의 공개 sid (ID 토큰에 담긴다)
 
     # --- 브라우저가 플랫폼에서 로그인·동의를 마치면 코드를 받는다 ---
     def login(self, authorize_url: str) -> dict:
@@ -56,11 +58,24 @@ class FakePlatform:
     def id_token(self, params: dict) -> str:
         now = int(time.time())
         claims = {"iss": ISS, "aud": CLIENT_ID, "azp": CLIENT_ID, "sub": self.user["sub"], "iat": now, "exp": now + 600,
-                  "nonce": params.get("nonce"), "email": self.user["email"], "name": self.user["name"]}
+                  "nonce": params.get("nonce"), "email": self.user["email"], "name": self.user["name"], "sid": self.sid}
         claims |= self.tamper.get("claims", {})
         key = self.tamper.get("key", self.key)
         return jwt.encode(claims, key, algorithm="ES256",
                           headers={"kid": self.tamper.get("kid", self.kid), "typ": self.tamper.get("typ", "JWT")})
+
+    # --- 플랫폼 → Eureka: 백채널 로그아웃 · 계정 이벤트 ---
+    def push_token(self, typ: str, events: dict, *, key=None, kid=None, **claims) -> str:
+        now = int(time.time())
+        body = {"iss": ISS, "aud": CLIENT_ID, "iat": now, "exp": now + 120, "jti": uuid.uuid4().hex, "events": events} | claims
+        body = {k: v for k, v in body.items() if v is not None}
+        return jwt.encode(body, key or self.key, algorithm="ES256", headers={"kid": kid or self.kid, "typ": typ})
+
+    def logout_token(self, sub: str | None = "hx-user-1", sid: str | None = None, **kw) -> str:
+        return self.push_token(kw.pop("typ", "logout+jwt"), kw.pop("events", {horcrux.BACKCHANNEL_LOGOUT_EVENT: {}}), sub=sub, sid=sid, **kw)
+
+    def event_token(self, event: str, data: dict | None = None, sub: str = "hx-user-1", **kw) -> str:
+        return self.push_token(kw.pop("typ", "secevent+jwt"), {horcrux.EVENT_PREFIX + event: data or {}}, sub=sub, **kw)
 
     def handler(self, req: httpx2.Request) -> httpx2.Response:
         path = req.url.path
@@ -108,6 +123,7 @@ def platform(monkeypatch):
     monkeypatch.setattr(horcrux, "_client", lambda: httpx2.Client(transport=httpx2.MockTransport(p.handler)))
     horcrux._meta.update(at=0.0, issuer=None, doc=None)
     horcrux._jwks.update(at=0.0, url=None, keys={})
+    horcrux._seen_jti.clear()
     return p
 
 
@@ -264,3 +280,121 @@ def test_connect_from_settings(client, platform, db):
     platform.meta_issuer = "https://other.test"  # 플랫폼에 닿지 못하면 연결 시작이 502
     horcrux._meta.update(at=0.0, doc=None)
     assert client.post("/api/me/connections/horcrux/start", headers=headers).status_code == 502
+
+
+# ---------- 플랫폼 → Eureka: 백채널 로그아웃 · 계정 이벤트 ----------
+def signed_up(client, platform) -> dict:
+    """Horcrux 로 가입하고 로그인한 상태 → Authorization 헤더"""
+    f = login_via_horcrux(client, platform)
+    r = client.post("/api/auth/social/complete", json={"signup_token": f["social_signup"], **CONSENT})
+    assert r.status_code == 201, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def bc_logout(client, token: str):
+    return client.post("/api/auth/horcrux/backchannel-logout", data={"logout_token": token})
+
+
+def push_event(client, token: str, content_type="application/secevent+jwt"):
+    return client.post("/api/auth/horcrux/events", content=token, headers={"content-type": content_type})
+
+
+def test_platform_logout_ends_only_that_horcrux_login(client, platform, db):
+    headers = signed_up(client, platform)
+    user = db.scalar(select(m.User).where(m.User.email == "teacher@horcrux.dev"))
+    assert user.sso_sid == "pub-sid-1"
+
+    other = bc_logout(client, platform.logout_token(sid="pub-sid-other"))  # 다른 플랫폼 세션이 끝남 → 그대로
+    assert other.status_code == 200 and other.headers["cache-control"] == "no-store"
+    assert client.get("/api/me", headers=headers).status_code == 200
+
+    assert bc_logout(client, platform.logout_token(sid="pub-sid-1")).status_code == 200
+    res = client.get("/api/me", headers=headers)
+    assert res.status_code == 401 and res.headers["x-session-replaced"] == "sso" and "Horcrux" in res.json()["detail"]
+    db.refresh(user)
+    assert user.sso_sid is None and user.session_id.startswith("h-")
+
+
+def test_sid_only_logout_finds_the_login(client, platform):
+    headers = signed_up(client, platform)
+    assert bc_logout(client, platform.logout_token(sub=None, sid="pub-sid-1")).status_code == 200
+    assert client.get("/api/me", headers=headers).status_code == 401
+
+
+def test_password_login_is_not_ended_by_platform(client, platform, db):
+    from conftest import signup
+    signup(client, email="teacher@horcrux.dev", password="abc12345")
+    f = login_via_horcrux(client, platform)
+    assert client.post("/api/auth/social/link", json={"link_token": f["social_link"], "password": "abc12345"}).status_code == 200
+    # 같은 계정에 이번에는 비밀번호로 로그인 → 플랫폼이 이 사람의 로그인을 모두 끝내라고 해도 그대로
+    r = client.post("/api/auth/login", json={"email": "teacher@horcrux.dev", "password": "abc12345"})
+    headers = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    assert bc_logout(client, platform.logout_token()).status_code == 200
+    assert push_event(client, platform.event_token("account.disabled")).status_code == 202
+    assert client.get("/api/me", headers=headers).status_code == 200
+
+
+def test_sub_only_logout_ends_horcrux_login(client, platform):
+    headers = signed_up(client, platform)
+    assert bc_logout(client, platform.logout_token(sub="hx-someone-else")).status_code == 200  # 모르는 사람 → 200, 그대로
+    assert client.get("/api/me", headers=headers).status_code == 200
+    assert bc_logout(client, platform.logout_token()).status_code == 200
+    assert client.get("/api/me", headers=headers).status_code == 401
+
+
+@pytest.mark.parametrize("bad", [
+    {"typ": "JWT"},                                        # ID 토큰을 로그아웃 토큰 자리에
+    {"aud": "hxc_someone_else"},                           # 다른 앱에 보낸 토큰
+    {"iss": "https://evil.test"},
+    {"exp": int(time.time()) - 120},                       # 만료
+    {"events": {"urn:other": {}}},                         # 백채널 로그아웃 이벤트가 아님
+    {"nonce": "n"},                                        # 로그아웃 토큰에는 nonce 가 없어야 한다
+    {"sub": None, "sid": None},                            # 누구를 로그아웃할지 없음
+    {"key": ec.generate_private_key(ec.SECP256R1())},     # 위조
+    {"jti": None},
+])
+def test_rejects_bad_logout_tokens(client, platform, bad):
+    headers = signed_up(client, platform)
+    res = bc_logout(client, platform.logout_token(**({"sid": "pub-sid-1"} | bad)))
+    assert res.status_code == 400 and res.json()["error"] == "invalid_request"
+    assert client.get("/api/me", headers=headers).status_code == 200
+
+
+def test_same_logout_token_is_used_once(client, platform):
+    signed_up(client, platform)
+    token = platform.logout_token(sub="hx-someone-else")
+    assert bc_logout(client, token).status_code == 200
+    assert bc_logout(client, token).status_code == 400  # 같은 jti 를 다시 받으면 거절
+    assert bc_logout(client, "").status_code == 400
+
+
+def test_garbage_kids_do_not_hammer_the_platform(client, platform):
+    signed_up(client, platform)
+    before = platform.calls.count("/oauth/jwks")
+    for _ in range(5):
+        assert bc_logout(client, platform.logout_token(kid=uuid.uuid4().hex)).status_code == 400
+    assert platform.calls.count("/oauth/jwks") == before  # 방금 받은 키 목록이 있으니 다시 받지 않는다
+
+
+def test_account_events(client, platform, db):
+    headers = signed_up(client, platform)
+    assert push_event(client, platform.event_token("account.enabled")).status_code == 202
+    assert push_event(client, platform.event_token("account.something_new")).status_code == 202  # 모르는 이벤트는 받기만
+    updated = platform.event_token("account.updated", {"changed": ["email"], "claims": {"email": "New@Horcrux.dev"}})
+    assert push_event(client, updated).status_code == 202
+    acc = db.scalar(select(m.OAuthAccount).where(m.OAuthAccount.provider == "horcrux"))
+    db.refresh(acc)
+    assert acc.email == "new@horcrux.dev"
+    assert client.get("/api/me", headers=headers).json()["email"] == "teacher@horcrux.dev"  # Eureka 계정 이메일은 그대로
+
+    assert push_event(client, platform.event_token("account.disabled"), content_type="application/json").status_code == 400
+    assert push_event(client, platform.event_token("account.disabled", typ="logout+jwt")).status_code == 400
+    assert client.get("/api/me", headers=headers).status_code == 200
+    assert push_event(client, platform.event_token("access.revoked", {"reason": "revoked_by_user"})).status_code == 202
+    assert client.get("/api/me", headers=headers).status_code == 401
+
+
+def test_push_endpoints_need_configuration(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "horcrux_issuer", None)
+    assert bc_logout(client, "x").status_code == 404
+    assert push_event(client, "x").status_code == 404

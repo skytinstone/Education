@@ -86,6 +86,9 @@ class User(Base):
     last_seen_page: Mapped[str | None] = mapped_column(String(24))  # 보고 있던 화면 종류 (home · chat · project …)
     # 동시 접속 막기 — 로그인할 때마다 새로 정하고 토큰에 넣는다. 토큰의 값과 다르면 다른 곳에서 다시 로그인한 것
     session_id: Mapped[str | None] = mapped_column(String(32))
+    # 지금 로그인이 Horcrux 로 들어왔으면 그 플랫폼 세션의 공개 sid (아니면 비어 있음). 플랫폼의 백채널 로그아웃이
+    # 이 값과 맞을 때만 로그아웃시킨다 — 비밀번호·구글로 들어온 로그인은 플랫폼 로그아웃에 끌려가지 않는다.
+    sso_sid: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = created_at()
 
     __table_args__ = (

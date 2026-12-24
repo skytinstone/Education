@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -7,14 +8,14 @@ from uuid import UUID
 
 from typing import Annotated
 
-from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile, status
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from education.api.deps import DB, CurrentUser, touch_seen
+from education.api.deps import DB, SSO_PREFIX, CurrentUser, touch_seen
 from education.api.dto import (
     AccountDeleteIn, ConnectionOut, ConnectionsOut, ForgotIn, LinkStartOut, LoginIn, PasswordIn, ResetIn, SignupIn, SocialLinkIn,
     SocialSignupIn, TicketIn, TokenOut, UserOut, UserPatch,
@@ -42,14 +43,16 @@ def _token(user: m.User) -> TokenOut:
     return TokenOut(access_token=create_token(user.id, user.session_id), user=UserOut.model_validate(user))
 
 
-def _issue(db: Session, request: Request, user: m.User, method: str, kind: str = "login") -> TokenOut:
-    """로그인 토큰을 내주고 기록을 남긴다. 정지된 계정은 막는다 (모든 로그인·가입 경로가 여기를 지난다)."""
+def _issue(db: Session, request: Request, user: m.User, method: str, kind: str = "login", sso_sid: str | None = None) -> TokenOut:
+    """로그인 토큰을 내주고 기록을 남긴다. 정지된 계정은 막는다 (모든 로그인·가입 경로가 여기를 지난다).
+    sso_sid: Horcrux 로 들어온 로그인이면 그 플랫폼 세션의 공개 sid — 플랫폼의 백채널 로그아웃이 이 로그인을 찾는 데 쓴다."""
     if audit.is_suspended(user):
         audit.record_login(db, request, method=method, kind=kind, ok=False, user=user, reason="suspended")
         db.commit()
         raise HTTPException(status.HTTP_403_FORBIDDEN, SUSPENDED)
     audit.record_login(db, request, method=method, kind=kind, ok=True, user=user)
     user.session_id = secrets.token_hex(16)  # 새 로그인 → 다른 곳에 있던 로그인은 끊긴다
+    user.sso_sid = sso_sid[:64] if method == "horcrux" and sso_sid else None
     db.commit()
     return _token(user)
 
@@ -224,6 +227,86 @@ def horcrux_initiate(iss: str | None = None) -> RedirectResponse:
     return social_start("horcrux")
 
 
+# ---------- Horcrux 플랫폼이 보내는 것: 백채널 로그아웃 · 계정 이벤트 ----------
+log = logging.getLogger("education.horcrux")
+NO_STORE = {"Cache-Control": "no-store"}
+
+
+def _horcrux_user(db: Session, sub: str) -> m.User | None:
+    uid = db.scalar(select(m.OAuthAccount.user_id).where(m.OAuthAccount.provider == "horcrux", m.OAuthAccount.provider_user_id == sub))
+    return db.get(m.User, uid) if uid else None
+
+
+def _end_horcrux_login(user: m.User, sid: str | None = None) -> bool:
+    """Horcrux 로 들어온 지금 로그인을 끝낸다 (sid 를 주면 그 플랫폼 세션에서 온 로그인만).
+    비밀번호·구글·카카오로 들어온 로그인은 그대로 둔다 — Eureka 계정 자체의 로그인이라 플랫폼이 끊을 일이 아니다.
+    화면은 다음 요청에서 'Horcrux에서 로그아웃해서…' 안내를 받는다(deps.SSO_PREFIX)."""
+    if not user.sso_sid or (sid is not None and user.sso_sid != sid):
+        return False
+    user.session_id = SSO_PREFIX + secrets.token_hex(15)
+    user.sso_sid = None
+    return True
+
+
+@router.post("/auth/horcrux/backchannel-logout", include_in_schema=False)
+def horcrux_backchannel_logout(db: DB, logout_token: Annotated[str | None, Form(max_length=8192)] = None) -> Response:
+    """플랫폼의 백채널 로그아웃 (OIDC Back-Channel Logout 1.0). 서명을 확인한 뒤
+    - sid 가 있으면: 그 플랫폼 세션으로 들어온 로그인을 끝낸다
+    - sub 만 있으면: 이 사람이 Horcrux 로 들어온 로그인을 끝낸다 (계정 정지·삭제, 앱 접근 해제, 강제 로그아웃)
+    알맞은 로그인이 없어도 200 — 플랫폼은 끝난 것으로 본다."""
+    if oauth.client_credentials("horcrux") is None:
+        return JSONResponse({"error": "not_configured"}, status_code=404, headers=NO_STORE)
+    try:
+        claims = horcrux.verify_logout_token(logout_token or "")
+    except horcrux.HorcruxError as e:
+        log.warning("horcrux backchannel logout rejected: %s", e)
+        return JSONResponse({"error": "invalid_request", "error_description": str(e)[:200]}, status_code=400, headers=NO_STORE)
+    sub, sid = claims.get("sub"), claims.get("sid")
+    sid = sid if isinstance(sid, str) else None
+    if isinstance(sub, str):
+        user = _horcrux_user(db, sub)
+        users = [user] if user else []
+    else:
+        users = list(db.scalars(select(m.User).where(m.User.sso_sid == sid)))
+    ended = sum(_end_horcrux_login(u, sid) for u in users)
+    db.commit()
+    log.info("horcrux backchannel logout: sid=%s ended=%d", "yes" if sid else "no", ended)
+    return Response(status_code=status.HTTP_200_OK, headers=NO_STORE)
+
+
+async def _raw_body(request: Request) -> bytes:
+    return (await request.body())[:16384]
+
+
+@router.post("/auth/horcrux/events", include_in_schema=False)
+def horcrux_events(request: Request, db: DB, body: Annotated[bytes, Depends(_raw_body)]) -> Response:
+    """플랫폼의 계정 이벤트 (Security Event Token RFC 8417, push 전달 RFC 8935 — 성공하면 202).
+    - account.disabled · account.deleted · access.revoked: Horcrux 로 들어온 로그인을 끝낸다
+    - account.updated: 연결 정보의 이메일을 맞춘다 (Eureka 이름·이메일은 사용자의 것이라 바꾸지 않는다)
+    - account.enabled 와 모르는 이벤트는 받기만 한다"""
+    if oauth.client_credentials("horcrux") is None:
+        return JSONResponse({"err": "not_configured", "description": "Horcrux 로그인이 설정되지 않았어요"}, status_code=404)
+    if not (request.headers.get("content-type") or "").lower().startswith("application/secevent+jwt"):
+        return JSONResponse({"err": "invalid_request", "description": "Content-Type 은 application/secevent+jwt 여야 해요"}, status_code=400)
+    try:
+        sub, event, data = horcrux.verify_event_token(body.decode("ascii", "replace").strip())
+    except horcrux.HorcruxError as e:
+        log.warning("horcrux event rejected: %s", e)
+        return JSONResponse({"err": "authentication_failed", "description": str(e)[:200]}, status_code=400)
+    user = _horcrux_user(db, sub)
+    if user and event in ("account.disabled", "account.deleted", "access.revoked"):
+        _end_horcrux_login(user)
+    elif user and event == "account.updated":
+        email = (data.get("claims") or {}).get("email") if isinstance(data.get("claims"), dict) else None
+        if isinstance(email, str) and email:
+            account = _account(db, "horcrux", sub)
+            if account:
+                account.email = email.lower()[:320]
+    db.commit()
+    log.info("horcrux event %s (known user: %s)", event, bool(user))
+    return Response(status_code=status.HTTP_202_ACCEPTED)
+
+
 def _link_callback(db: Session, provider: Provider, user_id: UUID, profile: SocialProfile) -> RedirectResponse:
     """계정 설정에서 시작한 연결: 로그인한 사용자에게 이 간편 로그인 계정을 붙인다."""
     user = db.get(m.User, user_id)
@@ -269,14 +352,14 @@ def social_callback(provider: Provider, request: Request, db: DB, code: str | No
             return _to_login_page(error="email_taken_social", provider=provider, via=",".join(sorted(set(via))))
         # 이메일로 가입한 계정 — 그 계정의 비밀번호를 한 번 확인하고 연결한다 (프로필은 서명된 티켓에 담아 둔다)
         ticket = create_ticket("link", {"sub": str(user.id), "provider": provider, "pid": profile.provider_user_id,
-                                        "email": user.email, "ev": profile.email_verified}, timedelta(minutes=10))
+                                        "email": user.email, "ev": profile.email_verified, "sid": profile.sid}, timedelta(minutes=10))
         return _to_login_page(social_link=ticket, provider=provider, email=user.email)
     if user:
-        return _to_login_page(login_ticket=create_ticket("login", {"sub": str(user.id), "p": provider}, timedelta(minutes=2)))
+        return _to_login_page(login_ticket=create_ticket("login", {"sub": str(user.id), "p": provider, "sid": profile.sid}, timedelta(minutes=2)))
     # 처음 온 사용자 → 약관 동의 화면으로 (프로필은 서명된 티켓에 담아 둔다)
     email = profile.email.lower() if profile.email else None
     ticket = create_ticket("signup", {"provider": profile.provider, "pid": profile.provider_user_id, "email": email,
-                                      "ev": profile.email_verified, "name": profile.name}, timedelta(minutes=15))
+                                      "ev": profile.email_verified, "name": profile.name, "sid": profile.sid}, timedelta(minutes=15))
     return _to_login_page(social_signup=ticket, provider=provider, name=profile.name or "", email=email or "")
 
 
@@ -287,7 +370,7 @@ def social_exchange(body: TicketIn, request: Request, db: DB) -> TokenOut:
     user = db.get(m.User, UUID(claims["sub"])) if claims else None
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "로그인 시간이 지났어요. 다시 시도해 주세요")
-    return _issue(db, request, user, claims.get("p") if claims.get("p") in oauth.PROVIDERS else "google")
+    return _issue(db, request, user, claims.get("p") if claims.get("p") in oauth.PROVIDERS else "google", sso_sid=claims.get("sid"))
 
 
 @router.post("/auth/social/link")
@@ -302,7 +385,7 @@ def social_link(body: SocialLinkIn, request: Request, db: DB) -> TokenOut:
         db.commit()
         raise HTTPException(status.HTTP_403_FORBIDDEN, "비밀번호가 맞지 않아요")
     if audit.is_suspended(user):  # 정지된 계정에는 새 로그인 방법을 붙이지 않는다
-        return _issue(db, request, user, c["provider"])
+        return _issue(db, request, user, c["provider"], sso_sid=c.get("sid"))
     account = _account(db, c["provider"], c["pid"])
     if account and account.user_id != user.id:
         raise HTTPException(status.HTTP_409_CONFLICT, "이 간편 로그인 계정은 이미 다른 Eureka 계정에 연결돼 있어요")
@@ -313,7 +396,7 @@ def social_link(body: SocialLinkIn, request: Request, db: DB) -> TokenOut:
             db.rollback()
             if _account(db, c["provider"], c["pid"]) is None:
                 raise
-    return _issue(db, request, user, c["provider"])
+    return _issue(db, request, user, c["provider"], sso_sid=c.get("sid"))
 
 
 @router.post("/auth/social/complete", status_code=status.HTTP_201_CREATED)
@@ -325,7 +408,7 @@ def social_complete(body: SocialSignupIn, request: Request, db: DB) -> TokenOut:
     linked = db.scalar(select(m.OAuthAccount.user_id).where(
         m.OAuthAccount.provider == c["provider"], m.OAuthAccount.provider_user_id == c["pid"]))
     if linked:  # 가입 버튼을 두 번 누른 경우 등 — 이미 만들어진 계정으로 로그인
-        return _issue(db, request, db.get(m.User, linked), c["provider"])
+        return _issue(db, request, db.get(m.User, linked), c["provider"], sso_sid=c.get("sid"))
 
     # 제공자가 준 이메일이 있으면 그것을, 없으면(카카오 이메일 미동의) 사용자가 입력한 것을 쓴다
     email = (c["email"] or body.email or "").lower() or None
@@ -344,7 +427,7 @@ def social_complete(body: SocialSignupIn, request: Request, db: DB) -> TokenOut:
     except IntegrityError:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "이미 처리된 가입이에요. 다시 로그인해 주세요") from None
-    return _issue(db, request, user, c["provider"], kind="signup")
+    return _issue(db, request, user, c["provider"], kind="signup", sso_sid=c.get("sid"))
 
 
 # ---------- 접속 상태 (1분마다) ----------

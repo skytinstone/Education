@@ -27,6 +27,7 @@ class SocialProfile:
     email: str | None
     email_verified: bool  # 제공자가 이메일 주인임을 확인했는지
     name: str | None
+    sid: str | None = None  # Horcrux 플랫폼 세션(공개 sid) — 백채널 로그아웃이 어느 로그인을 끝낼지 맞추는 데 쓴다
 
 
 class OAuthError(Exception):
@@ -83,7 +84,8 @@ def fetch_profile(provider: Provider, code: str, state: str = "") -> SocialProfi
         except horcrux.HorcruxError as e:
             raise OAuthError(f"horcrux {e}") from e
         return SocialProfile(provider="horcrux", provider_user_id=str(u["sub"]),
-                             email=(u["email"] or "").lower() or None, email_verified=u["email_verified"], name=u["name"])
+                             email=(u["email"] or "").lower() or None, email_verified=u["email_verified"], name=u["name"],
+                             sid=u.get("sid"))
     client_id, secret = client_credentials(provider)
     form = {"grant_type": "authorization_code", "client_id": client_id, "redirect_uri": redirect_uri(provider), "code": code}
     if secret:

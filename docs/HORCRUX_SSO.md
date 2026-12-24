@@ -49,6 +49,37 @@ Eureka 사용자가 Horcrux 계정 하나로 Eureka를 쓸 수 있게 해요. Ho
 
 플랫폼 토큰은 로그인 확인에만 쓰고 저장하지 않아요. 로그인 뒤에는 Eureka가 자체 로그인 토큰을 내줘요.
 
+## 플랫폼에서 로그아웃·정지하면
+
+플랫폼이 Eureka 서버로 두 가지를 보내요. 둘 다 서명된 JWT이고, 로그인 때 쓰는 JWKS 공개키(ES256)로 검증해요.
+
+| 받는 주소 | 무엇 | 언제 |
+|---|---|---|
+| `POST /api/auth/horcrux/backchannel-logout` | 백채널 로그아웃 토큰 (OIDC Back-Channel Logout 1.0, 헤더 `typ: logout+jwt`, 폼 `logout_token`) | 플랫폼 로그아웃, 기기 끊기, 비밀번호 변경, 강제 로그아웃, 계정 정지·삭제, 앱 접근 해제 |
+| `POST /api/auth/horcrux/events` | 계정 이벤트 (Security Event Token RFC 8417, 헤더 `typ: secevent+jwt`, 본문 그대로) | `account.disabled`·`account.enabled`·`account.deleted`·`account.updated`·`access.revoked` |
+
+**어떤 로그인을 끝내나요**
+- Horcrux로 들어온 로그인만 끝내요. 로그인할 때 ID 토큰의 `sid`(플랫폼 세션의 공개 번호)를 `users.sso_sid`에 적어 둬요.
+  - 로그아웃 토큰에 `sid`가 있으면: `sso_sid`가 같을 때만 끝내요. 다른 기기의 플랫폼 세션이 끝난 건 상관없어요.
+  - `sub`만 있으면: 그 사람이 Horcrux로 들어온 로그인을 끝내요.
+- 비밀번호·Google·카카오로 들어온 로그인은 그대로예요. Eureka 계정 자체의 로그인이라 플랫폼이 끊을 일이 아니에요.
+- 끝난 화면은 다음 요청에서 'Horcrux에서 로그아웃해서 Eureka에서도 로그아웃했어요' 안내를 보고 로그인 화면으로 가요.
+
+**계정 이벤트 처리**
+
+| 이벤트 | 처리 |
+|---|---|
+| `account.disabled`·`account.deleted`·`access.revoked` | Horcrux로 들어온 로그인을 끝내요 |
+| `account.updated` | 연결 정보(`oauth_accounts.email`)만 맞춰요. Eureka 이름·이메일은 사용자의 것이라 바꾸지 않아요 |
+| `account.enabled`, 모르는 이벤트 | 받기만 해요 (202) |
+
+**검증**
+- `iss`·`aud`(우리 `client_id`)·`iat`·`exp`·`jti`가 있어야 하고, 헤더 `typ`이 맞아야 해요. ID 토큰을 로그아웃 토큰 자리에 넣는 것을 막아요.
+- 로그아웃 토큰에는 백채널 로그아웃 이벤트가 있어야 하고 `nonce`가 없어야 해요.
+- 같은 `jti`는 한 번만 받아요 (서버 메모리, 토큰 만료 때까지).
+- 처음 보는 `kid`로는 JWKS를 1분에 한 번까지만 새로 받아요. 누구나 보낼 수 있는 주소라, 엉터리 토큰으로 플랫폼에 요청을 퍼붓게 만들지 못하게요.
+- 응답: 로그아웃은 200(알맞은 로그인이 없어도), 이벤트는 202, 검증 실패는 400. 플랫폼은 400을 받으면 다시 보내지 않고, 5xx·연결 실패면 6시간까지 다시 보내요.
+
 ## 켜는 방법
 
 1. **플랫폼 관리자가 앱을 등록해요** (설정 › 외부 애플리케이션 › 애플리케이션 등록).
@@ -57,6 +88,8 @@ Eureka 사용자가 Horcrux 계정 하나로 Eureka를 쓸 수 있게 해요. Ho
    |---|---|
    | 앱 유형 | 비밀 클라이언트 |
    | 리디렉션 URI | `https://eurekai.cloud/api/auth/horcrux/callback` |
+   | 백채널 로그아웃 주소 | `https://eurekai.cloud/api/auth/horcrux/backchannel-logout` |
+   | 계정 이벤트 주소 | `https://eurekai.cloud/api/auth/horcrux/events` |
    | 권한 | `openid profile email` |
    | PAR 필수 | 켬 |
 
@@ -87,3 +120,4 @@ Eureka 사용자가 Horcrux 계정 하나로 Eureka를 쓸 수 있게 해요. Ho
 - 가짜 플랫폼은 ES256 서명, PAR, PKCE, Basic 인증을 실제처럼 확인해요.
 - 위조·만료·다른 앱용 토큰, `nonce`·`iss` 불일치, 키 교체를 시험해요.
 - 같은 이메일 계정 연결과 설정에서 연결하기도 시험해요.
+- 백채널 로그아웃(세션 하나·사람 전체, 비밀번호 로그인은 그대로), 잘못된 로그아웃 토큰 9가지, 같은 토큰 두 번, 엉터리 `kid`, 계정 이벤트를 시험해요.
