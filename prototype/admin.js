@@ -116,7 +116,7 @@
   // #/(개요) · #/users[/id] · #/ai · #/logins · #/voc
   const FB_STATUS = { open: "접수", reviewing: "확인 중", resolved: "해결" };
   const ADMIN_TABS = [["overview", "개요", "layout-dashboard"], ["users", "회원", "users"], ["revenue", "매출", "wallet"], ["ai", "AI 사용량", "cpu"], ["quality", "문제 품질", "gauge"], ["items", "문제 성적표", "clipboard-check"], ["runs", "AI 실행 기록", "activity"], ["evals", "하네스 평가", "target"], ["review", "검토 큐", "list-checks"], ["logins", "로그인 기록", "log-in"], ["voc", "VOC", "inbox"], ["actions", "관리 기록", "scroll-text"]];
-  const METHOD_NAME = { password: "이메일", google: "Google", kakao: "카카오" };
+  const METHOD_NAME = { password: "이메일", google: "Google", kakao: "카카오", horcrux: "Horcrux" };
   const PURPOSE_NAME = { generate: "문제 생성", verify: "문제 검증", note_generate: "개념 정리 생성", note_verify: "개념 정리 검증",
     course: "코스 만들기", extract: "기출·교재 분석", essay_grade: "서술형 채점", review: "풀이 확인", line_note: "줄노트 첨삭", line_note_check: "줄노트 검산", explain: "계산·설명 풀이", answer_key: "정답지 풀이", answer_verify: "정답지 검산",
     methods: "다른 풀이", plan: "학습 계획 검토", deep_dive: "Deep Dive", math_check: "계산 도구 검산 (에이전트)", embed: "임베딩 (RAG)",
@@ -260,7 +260,7 @@
     ]);
     if (!body.isConnected) return;
     const u = o.users, a = o.active, ai = o.ai, sm = o.sign_in_methods;
-    const methodsTotal = Math.max(1, sm.password + sm.google + sm.kakao);
+    const methodsTotal = Math.max(1, sm.password + sm.google + sm.kakao + (sm.horcrux ?? 0));
     body.innerHTML = `
       <div class="kpis">
         ${kpi("전체 가입자", num(u.total), `오늘 +${num(u.new_today)} · 7일 +${num(u.new_7d)} · 30일 +${num(u.new_30d)}`)}

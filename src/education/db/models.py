@@ -86,6 +86,9 @@ class User(Base):
     last_seen_page: Mapped[str | None] = mapped_column(String(24))  # 보고 있던 화면 종류 (home · chat · project …)
     # 동시 접속 막기 — 로그인할 때마다 새로 정하고 토큰에 넣는다. 토큰의 값과 다르면 다른 곳에서 다시 로그인한 것
     session_id: Mapped[str | None] = mapped_column(String(32))
+    # 지금 로그인이 Horcrux 로 들어왔으면 그 플랫폼 세션의 공개 sid (아니면 비어 있음). 플랫폼의 백채널 로그아웃이
+    # 이 값과 맞을 때만 로그아웃시킨다 — 비밀번호·구글로 들어온 로그인은 플랫폼 로그아웃에 끌려가지 않는다.
+    sso_sid: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = created_at()
 
     __table_args__ = (
@@ -244,7 +247,7 @@ class LoginEvent(Base):
     id: Mapped[uuid.UUID] = uuid_pk()
     user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     email: Mapped[str | None] = mapped_column(String(320))
-    method: Mapped[str] = mapped_column(String(16))  # password · google · kakao
+    method: Mapped[str] = mapped_column(String(16))  # password · google · kakao · horcrux
     kind: Mapped[str] = mapped_column(String(8), server_default="login")  # login · signup
     ok: Mapped[bool] = mapped_column(Boolean)
     reason: Mapped[str | None] = mapped_column(String(32))  # 실패 이유: bad_credentials · suspended
@@ -254,7 +257,7 @@ class LoginEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.clock_timestamp(), nullable=False)
 
     __table_args__ = (
-        CheckConstraint("method IN ('password', 'google', 'kakao')", name="login_event_method"),
+        CheckConstraint("method IN ('password', 'google', 'kakao', 'horcrux')", name="login_event_method"),
         CheckConstraint("kind IN ('login', 'signup')", name="login_event_kind"),
         Index("ix_login_events_created", "created_at"),
     )
@@ -285,13 +288,13 @@ class OAuthAccount(Base):
     id: Mapped[uuid.UUID] = uuid_pk()
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     provider: Mapped[str] = mapped_column(String(16))
-    provider_user_id: Mapped[str] = mapped_column(String(128))  # Google sub / 카카오 회원번호
+    provider_user_id: Mapped[str] = mapped_column(String(128))  # Google sub / 카카오 회원번호 / Horcrux sub
     email: Mapped[str | None] = mapped_column(String(320))
     created_at: Mapped[datetime] = created_at()
 
     __table_args__ = (
         UniqueConstraint("provider", "provider_user_id", name="uq_oauth_provider_user"),
-        CheckConstraint("provider IN ('google', 'kakao')", name="oauth_provider"),
+        CheckConstraint("provider IN ('google', 'kakao', 'horcrux')", name="oauth_provider"),
     )
 
 

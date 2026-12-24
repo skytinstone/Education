@@ -159,6 +159,11 @@
   .social.kakao { background: #fee500; color: rgba(0, 0, 0, 0.85); }
   .social.google { background: #fff; box-shadow: inset 0 0 0 1px rgba(15,23,42,.12); }
   .social.google:hover { box-shadow: inset 0 0 0 1px rgba(15,23,42,.12), 0 6px 18px rgba(15,23,42,.08); }
+  /* Horcrux 계정 (회사 통합 인증) — 플랫폼이 설정됐을 때만 보인다 */
+  .social.horcrux { background: #f3f4f6; color: #1f2937; box-shadow: inset 0 0 0 1px rgba(15,23,42,.08); }
+  .social.horcrux:hover { box-shadow: inset 0 0 0 1px rgba(15,23,42,.08), 0 6px 18px rgba(15,23,42,.08); }
+  .social.horcrux svg { width: 20px; height: 20px; }
+  .social[hidden] { display: none; }
 
   .or { display: flex; align-items: center; gap: 12px; margin: 20px 0 16px; font-size: 12.5px; color: var(--ink-3); }
   .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
@@ -253,6 +258,7 @@
   .who-badge { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; background: #fff; box-shadow: inset 0 0 0 1px var(--line); }
   .who-badge svg { width: 18px; height: 18px; }
   .who-badge.kakao { background: #fee500; box-shadow: none; }
+  .who-badge.horcrux { background: #f3f4f6; }
   #social-form .field, #social-form .agree { margin-top: 14px; }
 
   /* 등장: 아래에서 위로 촤라락 */
@@ -333,6 +339,10 @@
         <button class="social kakao" data-provider="kakao">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#000" d="M12 3C6.48 3 2 6.58 2 11c0 2.83 1.86 5.32 4.66 6.73l-.95 3.48c-.08.3.26.54.52.37l4.13-2.73c.53.06 1.08.1 1.64.1 5.52 0 10-3.58 10-8s-4.48-8-10-8z"/></svg>
           <span data-label="카카오">카카오로 로그인</span>
+        </button>
+        <button class="social horcrux" data-provider="horcrux" hidden>
+          <svg viewBox="-6 -49 212 212" aria-hidden="true"><g fill="#6B7280"><polygon points="0,50 97,0 97,68"/><polygon points="103,0 200,50 103,68"/><polygon points="21,71 100,83 179,71 100,114"/></g></svg>
+          <span data-label="Horcrux">Horcrux로 로그인</span>
         </button>
       </div>
 
@@ -493,11 +503,12 @@
   // ---------- API 연결 ----------
   // API 서버(http://localhost:8000/app/...)로 열면 실제 로그인, 파일로 열면(file://) 프로토타입처럼 바로 메인으로
   const API = location.protocol.startsWith("http") ? "/api" : null;
-  const PROVIDER_NAME = { google: "Google", kakao: "카카오" };
+  const PROVIDER_NAME = { google: "Google", kakao: "카카오", horcrux: "Horcrux" };
   const ERRORS = {
     not_configured: (p) => `${PROVIDER_NAME[p] ?? "간편"} 로그인은 아직 준비 중이에요. 이메일로 로그인해 주세요`,
     cancelled: () => "로그인을 취소했어요",
     state: () => "보안 확인에 실패했어요. 다시 시도해 주세요",
+    issuer: () => "로그인 응답을 보낸 곳이 설정과 달라요. 다시 시도해 주세요",
     provider: (p) => `${PROVIDER_NAME[p] ?? ""}와 연결하지 못했어요. 잠시 후 다시 시도해 주세요`,
     email_taken_social: (p, via) => `이 이메일은 ${via.map((v) => PROVIDER_NAME[v] ?? v).join("·") || "다른 간편 로그인"}로 가입돼 있어요. 그쪽으로 로그인한 뒤 계정 설정에서 ${PROVIDER_NAME[p] ?? ""}를 연결해 주세요`,
   };
@@ -620,12 +631,13 @@
   }));
 
   // ---------- 간편 로그인 버튼 ----------
-  let available = { google: true, kakao: true };
+  let available = { google: true, kakao: true, horcrux: false };
   if (API) {
     fetch(`${API}/auth/providers`).then((r) => r.json()).then((p) => {
       available = p;
       $$("[data-provider]").forEach((b) => {
         const off = !p[b.dataset.provider];
+        if (b.dataset.provider === "horcrux") { b.hidden = off; return; } // 회사 계정 로그인은 켜져 있을 때만 보인다
         b.setAttribute("aria-disabled", off);
         b.title = off ? "준비 중이에요" : "";
       });
@@ -643,7 +655,7 @@
   const isEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 
   // ---------- 지난번에 쓴 로그인 방법 (이 브라우저에만 저장) ----------
-  const LAST_NAME = { google: "Google", kakao: "카카오", email: "이메일" };
+  const LAST_NAME = { google: "Google", kakao: "카카오", horcrux: "Horcrux", email: "이메일" };
   function rememberLogin(method, email = "") {
     try { localStorage.setItem("eureka.lastLogin", JSON.stringify({ method, email })); } catch { /* 저장 불가 환경 */ }
   }
@@ -830,6 +842,9 @@
   } else if (location.hash === "#forced") {
     history.replaceState(null, "", location.pathname);
     notice("운영자가 로그아웃시켰어요. 다시 로그인해 주세요. 문의: horcruxtech.ai@gmail.com", "info");
+  } else if (location.hash === "#sso") {
+    history.replaceState(null, "", location.pathname);
+    notice("Horcrux에서 로그아웃해서 Eureka에서도 로그아웃했어요. 다시 로그인해 주세요", "info");
   } else if (location.hash === "#replaced") {
     history.replaceState(null, "", location.pathname);
     notice("다른 PC에서 접속해서 이곳은 로그아웃됐어요. 여기서 다시 로그인하면 다른 PC가 로그아웃돼요", "info");

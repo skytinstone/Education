@@ -116,16 +116,17 @@ const Store = (() => {
   function sessionReplaced(kind = "1") {
     if (replacedShown) return;
     const forced = kind === "admin";
+    const sso = kind === "sso"; // Horcrux 플랫폼에서 로그아웃·정지·앱 접근 해제
     replacedShown = true;
     const SEC = 5;
-    const go = () => { location.href = forced ? "login.html#forced" : "login.html#replaced"; };
+    const go = () => { location.href = forced ? "login.html#forced" : sso ? "login.html#sso" : "login.html#replaced"; };
     const bd = document.createElement("div");
     bd.className = "backdrop session-out";
     bd.style.zIndex = "200";
     bd.innerHTML = `
       <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="so-title" style="max-width:380px;text-align:center">
         <div style="width:48px;height:48px;margin:4px auto 14px;border-radius:50%;display:grid;place-items:center;background:rgba(249,115,22,.12);color:#ea580c;font-size:22px">!</div>
-        <h2 id="so-title" style="font-size:17px;font-weight:700;margin-bottom:8px">${forced ? "운영자가 로그아웃시켰어요." : "다른 PC에서 접속 중입니다."}</h2>
+        <h2 id="so-title" style="font-size:17px;font-weight:700;margin-bottom:8px">${forced ? "운영자가 로그아웃시켰어요." : sso ? "Horcrux에서 로그아웃했어요." : "다른 PC에서 접속 중입니다."}</h2>
         <p style="font-size:14px;color:var(--ink-2);line-height:1.6">자동으로 로그아웃 됩니다.<br /><small style="color:var(--ink-3)"><b id="so-sec">${SEC}</b>초 뒤 로그인 화면으로 이동해요</small></p>
         <div class="modal-foot" style="justify-content:center"><button type="button" class="btn-primary" id="so-ok">확인</button></div>
       </div>`;
