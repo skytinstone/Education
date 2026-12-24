@@ -1404,6 +1404,7 @@ body.pdf-capture .exam-body { column-count: 1 !important; column-rule: none !imp
 .stx .method-row .btn-primary, .stx .method-row .btn-ghost { height: 36px; font-size: 13px; }
 .stx .method-icon { box-shadow: inset 0 0 0 1px var(--x-line); background: #fff; }
 .stx .method-icon.kakao { background: #fee500; box-shadow: none; }
+.stx .method-icon.horcrux { background: #f3f4f6; }
 
 /* 요금제 */
 .stx .bill-plans { margin-top: 0; }

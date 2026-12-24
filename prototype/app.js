@@ -7355,6 +7355,8 @@
   const PROVIDERS = {
     google: { name: "Google", icon: `<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3c-1.6 4.7-6.1 8-11.3 8-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2c-2 1.5-4.5 2.4-7.2 2.4-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>` },
     kakao: { name: "카카오", icon: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#000" d="M12 3C6.48 3 2 6.58 2 11c0 2.83 1.86 5.32 4.66 6.73l-.95 3.48c-.08.3.26.54.52.37l4.13-2.73c.53.06 1.08.1 1.64.1 5.52 0 10-3.58 10-8s-4.48-8-10-8z"/></svg>` },
+    // 회사 통합 인증 — 서버에 설정됐거나 이미 연결했을 때만 보인다
+    horcrux: { name: "Horcrux", icon: `<svg viewBox="-6 -49 212 212" aria-hidden="true"><g fill="#6B7280"><polygon points="0,50 97,0 97,68"/><polygon points="103,0 200,50 103,68"/><polygon points="21,71 100,83 179,71 100,114"/></g></svg>`, optional: true },
   };
   const LINK_ERRORS = {
     taken: (p) => `이 ${p} 계정은 이미 다른 Eureka 계정에 연결돼 있어요`,
@@ -7362,9 +7364,10 @@
     cancelled: (p) => `${p} 연결을 취소했어요`,
     not_configured: (p) => `${p} 로그인은 아직 준비 중이에요`,
     provider: (p) => `${p}와 연결하지 못했어요. 잠시 후 다시 시도해 주세요`,
+    issuer: (p) => `${p} 응답을 보낸 곳이 설정과 달라요. 다시 시도해 주세요`,
   };
 
-  // 로그인 방법: 이메일·비밀번호, Google, 카카오. 마지막 남은 방법은 해제할 수 없다
+  // 로그인 방법: 이메일·비밀번호, Google, 카카오, (설정됐으면) Horcrux. 마지막 남은 방법은 해제할 수 없다
   async function renderLoginMethods() {
     const box = $("#login-methods");
     if (!box) return;
@@ -7379,7 +7382,7 @@
       row(`<i data-lucide="mail"></i>`, "이메일 · 비밀번호",
         c.has_password ? `${esc(Store.state.user.email)} 로 로그인할 수 있어요` : "비밀번호를 만들면 이메일로도 로그인할 수 있어요",
         `<button class="btn-ghost glassy" data-pw>${c.has_password ? "비밀번호 바꾸기" : "비밀번호 만들기"}</button>`),
-      ...Object.entries(PROVIDERS).map(([key, p]) => {
+      ...Object.entries(PROVIDERS).filter(([key, p]) => !p.optional || c.available[key] || c.accounts.some((a) => a.provider === key)).map(([key, p]) => {
         const acc = c.accounts.find((a) => a.provider === key);
         const action = acc
           ? `<button class="btn-ghost glassy" data-unlink="${key}" ${total <= 1 ? 'disabled title="로그인 방법이 하나뿐이라 해제할 수 없어요"' : ""}>연결 해제</button>`

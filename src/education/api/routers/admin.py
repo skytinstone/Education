@@ -97,7 +97,8 @@ def overview(db: DB, days: int = Query(30, ge=7, le=180)) -> dict:
 
     return {
         "users": {"total": users[0], "new_today": users[1], "new_7d": users[2], "new_30d": users[3], "suspended": users[4]},
-        "sign_in_methods": {"password": users[5], "google": providers.get("google", 0), "kakao": providers.get("kakao", 0)},
+        "sign_in_methods": {"password": users[5], "google": providers.get("google", 0), "kakao": providers.get("kakao", 0),
+                            "horcrux": providers.get("horcrux", 0)},
         "active": {"dau": _active_users(db, today_start), "wau": _active_users(db, week_start), "mau": _active_users(db, month_start)},
         "signups_by_day": _fill_days(db, signups, days, {"count": 0}),
         "ai": {"cost_today": _cost(ai[0]), "cost_7d": _cost(ai[1]), "cost_30d": _cost(ai[2]), "calls_30d": ai[3], "failed_30d": ai[4],
@@ -173,7 +174,7 @@ def logins(db: DB, q: str | None = None, result: str = "all", method: str | None
         stmt = stmt.where(E.ok)
     elif result == "fail":
         stmt = stmt.where(~E.ok)
-    if method in ("password", "google", "kakao"):
+    if method in ("password", "google", "kakao", "horcrux"):
         stmt = stmt.where(E.method == method)
     if user_id:
         stmt = stmt.where(E.user_id == user_id)
@@ -272,7 +273,7 @@ def export_users(db: DB, q: str | None = None, state: str = "all", sort: str = "
     rows = db.execute(stmt.limit(10_000)).all()
     methods = _methods(db, [u.id for u, *_ in rows])
     presence = {"online": "접속 중", "recent": "15분 안 활동", "offline": ""}
-    names = {"password": "이메일", "google": "Google", "kakao": "카카오"}
+    names = {"password": "이메일", "google": "Google", "kakao": "카카오", "horcrux": "Horcrux"}
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["이름", "이메일", "상태", "접속", "가입일", "로그인 방법", "최근 로그인", "마지막 활동", "최근 IP", "기기(브라우저)",

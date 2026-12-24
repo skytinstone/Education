@@ -18,7 +18,7 @@ def configured(monkeypatch):
     s = get_settings()
     for k, v in {"google_client_id": "gid", "google_client_secret": "gsecret",
                  "kakao_rest_api_key": "kid", "kakao_client_secret": None,
-                 "public_base_url": "http://localhost:8000"}.items():
+                 "public_base_url": "http://localhost:8000", "horcrux_issuer": None}.items():
         monkeypatch.setattr(s, k, v)
 
 
@@ -26,7 +26,7 @@ def configured(monkeypatch):
 def profile(monkeypatch):
     """다음 콜백에서 제공자가 돌려줄 프로필을 정한다."""
     box = {}
-    monkeypatch.setattr(oauth, "fetch_profile", lambda provider, code: box["p"])
+    monkeypatch.setattr(oauth, "fetch_profile", lambda provider, code, state="": box["p"])
     return lambda **kw: box.__setitem__("p", SocialProfile(**kw))
 
 
@@ -46,12 +46,13 @@ def login_via(client, provider: str) -> dict:
 def test_providers_and_not_configured(client, monkeypatch):
     monkeypatch.setattr(get_settings(), "google_client_id", None)
     monkeypatch.setattr(get_settings(), "kakao_rest_api_key", None)
-    assert client.get("/api/auth/providers").json() == {"google": False, "kakao": False}
+    monkeypatch.setattr(get_settings(), "horcrux_issuer", None)
+    assert client.get("/api/auth/providers").json() == {"google": False, "kakao": False, "horcrux": False}
     assert fragment(client.get("/api/auth/google/start", follow_redirects=False))["error"] == "not_configured"
 
 
 def test_start_redirects_with_state_cookie(client, configured):
-    assert client.get("/api/auth/providers").json() == {"google": True, "kakao": True}
+    assert client.get("/api/auth/providers").json() == {"google": True, "kakao": True, "horcrux": False}
     res = client.get("/api/auth/google/start", follow_redirects=False)
     url = urlparse(res.headers["location"])
     q = parse_qs(url.query)

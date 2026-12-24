@@ -666,6 +666,8 @@ body.work-full-open { overflow: hidden; }
   background: #fff; box-shadow: inset 0 0 0 1px rgba(15,23,42,.08); color: var(--ink-2); }
 .method-icon svg { width: 17px; height: 17px; }
 .method-icon.kakao { background: #fee500; box-shadow: none; }
+.method-icon.horcrux { background: #f3f4f6; }
+.method-icon.horcrux svg { width: 19px; height: 19px; }
 .method-text { flex: 1; min-width: 0; }
 .method-text b { display: block; font-size: 14px; font-weight: 600; }
 .method-text small { display: block; font-size: 12.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -826,6 +828,7 @@ body.work-full-open { overflow: hidden; }
 .m-password { background: var(--ink-2); }
 .m-google { background: #4285f4; }
 .m-kakao { background: #f5c400; }
+.m-horcrux { background: #6b7280; }
 .ov-links { display: grid; gap: 6px; margin-top: 14px; }
 .ov-links a { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink-2); text-decoration: none; padding: 8px 10px; border-radius: 10px; background: rgba(15,23,42,.035); }
 .ov-links a:hover { color: var(--ink); background: rgba(15,23,42,.06); }

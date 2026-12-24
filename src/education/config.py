@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     # 오늘 푼 문제 수, 연속 학습일 등 '하루'의 기준 시간대
     timezone: str = "Asia/Seoul"
     # 간편 로그인 — 키가 없으면 해당 버튼은 '준비 중'으로 표시된다 (발급 방법은 README 참고)
-    # 콘솔에 등록하는 Redirect URI: {public_base_url}/api/auth/{google|kakao}/callback
+    # 콘솔에 등록하는 Redirect URI: {public_base_url}/api/auth/{google|kakao|horcrux}/callback
     public_base_url: str = "http://localhost:8000"
     google_client_id: str | None = None
     google_client_secret: str | None = None
@@ -28,6 +28,12 @@ class Settings(BaseSettings):
     google_app_id: str | None = None
     kakao_rest_api_key: str | None = None
     kakao_client_secret: str | None = None
+    # Horcrux 계정으로 로그인 (회사 통합 인증, OpenID Connect) — 셋 다 있어야 버튼이 보인다.
+    # 플랫폼 관리자에게 등록할 값: 비밀 클라이언트, 리디렉션 URI {public_base_url}/api/auth/horcrux/callback,
+    # 앱을 여는 주소(로그인 시작 주소) {public_base_url}/api/auth/horcrux/initiate, 권한 openid profile email
+    horcrux_issuer: str | None = None
+    horcrux_client_id: str | None = None
+    horcrux_client_secret: str | None = None
 
     # AI (OpenAI) — 키가 없으면 대화 답변은 문제 은행에서 고른다
     # 모델 목록: https://developers.openai.com/api/docs/models

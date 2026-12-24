@@ -127,6 +127,9 @@ docker compose -f docker-compose.prod.yml logs -f      # Ctrl+C 로 빠져나옴
 
 localhost 주소는 지우지 않고 남겨 두면 로컬 개발도 계속 된다. Google 앱이 '테스트' 상태면 테스트 사용자로 등록된 계정만 로그인된다.
 
+**Horcrux 계정으로 로그인 (선택)**: Horcrux 플랫폼이 https 주소로 운영되기 시작하면 켤 수 있다. 등록 값과 순서는 [HORCRUX_SSO.md](HORCRUX_SSO.md).
+`.env` 의 `HORCRUX_*` 세 값이 비어 있으면 버튼이 보이지 않고 아무것도 바뀌지 않는다.
+
 ## 8. 백업 (매일 자동)
 ```bash
 sh scripts/backup.sh          # 한 번 돌려서 S3 에 올라가는지 확인

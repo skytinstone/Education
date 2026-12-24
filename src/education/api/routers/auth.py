@@ -22,7 +22,7 @@ from education.api.dto import (
 from education.config import get_settings
 from education.db import models as m
 from education.security import create_ticket, create_token, hash_password, read_ticket, verify_password
-from education.services import accounts, audit, avatars, mailer, oauth, schools
+from education.services import accounts, audit, avatars, horcrux, mailer, oauth, schools
 from education.services.oauth import OAuthError, Provider, SocialProfile
 
 router = APIRouter(tags=["인증 · 사용자"])
@@ -137,7 +137,7 @@ def reset_password(body: ResetIn, request: Request, db: DB) -> TokenOut:
     return _issue(db, request, user, "password")
 
 
-# ---------- 간편 로그인 (Google · 카카오) ----------
+# ---------- 간편 로그인 (Google · 카카오 · Horcrux) ----------
 def _redirect(url: str) -> RedirectResponse:
     res = RedirectResponse(url, status_code=status.HTTP_302_FOUND)
     res.delete_cookie(STATE_COOKIE, path=COOKIE_PATH)
@@ -193,8 +193,8 @@ def _find_user(db: Session, profile: SocialProfile) -> tuple[m.User | None, str]
 
 @router.get("/auth/providers")
 def providers() -> dict[str, bool]:
-    """설정된 간편 로그인 — 화면에서 버튼을 켜고 끄는 데 쓴다."""
-    return {p: oauth.client_credentials(p) is not None for p in ("google", "kakao")}
+    """설정된 간편 로그인 — 화면에서 버튼을 켜고 끄는 데 쓴다 (Horcrux 는 설정됐을 때만 버튼이 보인다)."""
+    return {p: oauth.client_credentials(p) is not None for p in oauth.PROVIDERS}
 
 
 @router.get("/auth/{provider}/start", include_in_schema=False)
@@ -202,10 +202,26 @@ def social_start(provider: Provider) -> RedirectResponse:
     if oauth.client_credentials(provider) is None:
         return _to_login_page(error="not_configured", provider=provider)
     state = secrets.token_urlsafe(32)  # 다른 사이트가 로그인 과정을 위조하지 못하게 (CSRF)
-    res = RedirectResponse(oauth.authorize_url(provider, state), status_code=status.HTTP_302_FOUND)
+    try:
+        url = oauth.authorize_url(provider, state)
+    except OAuthError:  # Horcrux 플랫폼에 닿지 못함 (설정 안내 문서·PAR)
+        return _to_login_page(error="provider", provider=provider)
+    res = RedirectResponse(url, status_code=status.HTTP_302_FOUND)
     _set_cookie(res, STATE_COOKIE, state)
     res.delete_cookie(LINK_COOKIE, path=COOKIE_PATH)  # 예전에 시작하다 만 '연결하기'가 이번 로그인에 섞이지 않게
     return res
+
+
+@router.get("/auth/horcrux/initiate", include_in_schema=False)
+def horcrux_initiate(iss: str | None = None) -> RedirectResponse:
+    """Horcrux 플랫폼의 앱 목록에서 'Eureka 열기'를 누르면 오는 곳 (OIDC 제3자 시작 로그인).
+    플랫폼은 iss 만 보낸다. 설정한 플랫폼 주소와 글자까지 같을 때만 평소처럼 로그인을 시작한다 —
+    다른 사이트가 이 주소로 엉뚱한 곳의 로그인을 시작시키지 못하게."""
+    if oauth.client_credentials("horcrux") is None:
+        return _to_login_page(error="not_configured", provider="horcrux")
+    if not iss or iss != horcrux.issuer():
+        return _to_login_page(error="issuer", provider="horcrux")
+    return social_start("horcrux")
 
 
 def _link_callback(db: Session, provider: Provider, user_id: UUID, profile: SocialProfile) -> RedirectResponse:
@@ -225,9 +241,11 @@ def _link_callback(db: Session, provider: Provider, user_id: UUID, profile: Soci
 
 @router.get("/auth/{provider}/callback", include_in_schema=False)
 def social_callback(provider: Provider, request: Request, db: DB, code: str | None = None,
-                    state: str | None = None, error: str | None = None) -> RedirectResponse:
+                    state: str | None = None, error: str | None = None, iss: str | None = None) -> RedirectResponse:
     link = read_ticket(request.cookies.get(LINK_COOKIE, ""), "link_start")
     fail = (lambda e: _to_settings(link_error=e, provider=provider)) if link else (lambda e: _to_login_page(error=e, provider=provider))
+    if provider == "horcrux" and (not iss or iss != horcrux.issuer()):  # RFC 9207 — 다른 공급자의 응답이 섞이지 않게 (오류 응답도)
+        return fail("issuer")
     if error:  # 사용자가 동의 화면에서 취소
         return fail("cancelled")
     expected = request.cookies.get(STATE_COOKIE)
@@ -238,7 +256,7 @@ def social_callback(provider: Provider, request: Request, db: DB, code: str | No
     if oauth.client_credentials(provider) is None:
         return fail("not_configured")
     try:
-        profile = oauth.fetch_profile(provider, code)
+        profile = oauth.fetch_profile(provider, code, state)
     except OAuthError:
         return fail("provider")
     if link:
@@ -269,7 +287,7 @@ def social_exchange(body: TicketIn, request: Request, db: DB) -> TokenOut:
     user = db.get(m.User, UUID(claims["sub"])) if claims else None
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "로그인 시간이 지났어요. 다시 시도해 주세요")
-    return _issue(db, request, user, claims.get("p") if claims.get("p") in ("google", "kakao") else "google")
+    return _issue(db, request, user, claims.get("p") if claims.get("p") in oauth.PROVIDERS else "google")
 
 
 @router.post("/auth/social/link")
@@ -399,9 +417,13 @@ def start_connection(provider: Provider, user: CurrentUser, response: Response) 
     if oauth.client_credentials(provider) is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "이 간편 로그인은 아직 준비 중이에요")
     state = secrets.token_urlsafe(32)
+    try:
+        url = oauth.authorize_url(provider, state)
+    except OAuthError:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "로그인 서버와 연결하지 못했어요. 잠시 후 다시 시도해 주세요") from None
     _set_cookie(response, STATE_COOKIE, state)
     _set_cookie(response, LINK_COOKIE, create_ticket("link_start", {"sub": str(user.id), "state": state}, timedelta(minutes=10)))
-    return LinkStartOut(url=oauth.authorize_url(provider, state))
+    return LinkStartOut(url=url)
 
 
 @router.delete("/me/connections/{provider}")

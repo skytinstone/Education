@@ -244,7 +244,7 @@ class LoginEvent(Base):
     id: Mapped[uuid.UUID] = uuid_pk()
     user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     email: Mapped[str | None] = mapped_column(String(320))
-    method: Mapped[str] = mapped_column(String(16))  # password · google · kakao
+    method: Mapped[str] = mapped_column(String(16))  # password · google · kakao · horcrux
     kind: Mapped[str] = mapped_column(String(8), server_default="login")  # login · signup
     ok: Mapped[bool] = mapped_column(Boolean)
     reason: Mapped[str | None] = mapped_column(String(32))  # 실패 이유: bad_credentials · suspended
@@ -254,7 +254,7 @@ class LoginEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.clock_timestamp(), nullable=False)
 
     __table_args__ = (
-        CheckConstraint("method IN ('password', 'google', 'kakao')", name="login_event_method"),
+        CheckConstraint("method IN ('password', 'google', 'kakao', 'horcrux')", name="login_event_method"),
         CheckConstraint("kind IN ('login', 'signup')", name="login_event_kind"),
         Index("ix_login_events_created", "created_at"),
     )
@@ -285,13 +285,13 @@ class OAuthAccount(Base):
     id: Mapped[uuid.UUID] = uuid_pk()
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     provider: Mapped[str] = mapped_column(String(16))
-    provider_user_id: Mapped[str] = mapped_column(String(128))  # Google sub / 카카오 회원번호
+    provider_user_id: Mapped[str] = mapped_column(String(128))  # Google sub / 카카오 회원번호 / Horcrux sub
     email: Mapped[str | None] = mapped_column(String(320))
     created_at: Mapped[datetime] = created_at()
 
     __table_args__ = (
         UniqueConstraint("provider", "provider_user_id", name="uq_oauth_provider_user"),
-        CheckConstraint("provider IN ('google', 'kakao')", name="oauth_provider"),
+        CheckConstraint("provider IN ('google', 'kakao', 'horcrux')", name="oauth_provider"),
     )
 
 
